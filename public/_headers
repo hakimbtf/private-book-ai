@@ -1,0 +1,9 @@
+/*
+  X-Robots-Tag: noai, noimageai, noindex, nofollow, noarchive
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: interest-cohort=()
+
+/vault/*
+  X-Robots-Tag: noai, noimageai, noindex, nofollow, noarchive
+  Cache-Control: private, max-age=300

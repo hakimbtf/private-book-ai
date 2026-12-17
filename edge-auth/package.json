@@ -1,0 +1,12 @@
+{
+  "name": "private-book-edge-auth",
+  "version": "1.0.0",
+  "private": true,
+  "devDependencies": {
+    "wrangler": "^3.114.17"
+  },
+  "scripts": {
+    "login": "wrangler login",
+    "deploy": "wrangler deploy"
+  }
+}

@@ -1,0 +1,20 @@
+name = "private-book-edge-auth"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+# Free Cloudflare Workers AI binding (10,000 Neurons/day free tier)
+# Runs open-weights Llama on Cloudflare edge GPUs instead of your PC.
+[ai]
+binding = "AI"
+
+[vars]
+# Restrict to your GitHub Pages origin in production
+ALLOWED_ORIGIN = "https://hakimbtf.github.io"
+# Full URL to your encrypted vault on GitHub Pages:
+VAULT_ORIGIN_URL = "https://hakimbtf.github.io/private-book-ai/vault/book.enc.json"
+# Lightweight, fast open-weights model on Cloudflare Workers AI:
+AI_MODEL = "@cf/meta/llama-3.2-3b-instruct"
+
+# Set secrets via CLI before deploying (`cd edge-auth`):
+#   npx wrangler secret put READER_TOKENS
+#   npx wrangler secret put BOOK_PASSPHRASE

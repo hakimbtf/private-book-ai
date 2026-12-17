@@ -1,0 +1,23 @@
+{
+  "name": "private-book-ai",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-server, zero-external-LLM-API private GenAI book assistant with AES-256-GCM vault encryption and in-browser WebGPU inference.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "encrypt-book": "node scripts/encrypt-book.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "@mlc-ai/web-llm": "^0.2.89"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vite": "^6.4.6",
+    "vitest": "^2.1.8"
+  }
+}

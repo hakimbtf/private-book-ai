@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Author Website Demo — Embedded Private Book AI</title>
+    <style>
+      body {
+        font-family: Georgia, serif;
+        max-width: 720px;
+        margin: 60px auto;
+        padding: 0 20px;
+        line-height: 1.7;
+        color: #222;
+        background: #fffdf9;
+      }
+      code {
+        background: #f2ece1;
+        padding: 2px 6px;
+        border-radius: 4px;
+        font-size: 13px;
+      }
+      pre {
+        background: #f2ece1;
+        padding: 14px;
+        border-radius: 8px;
+        overflow-x: auto;
+      }
+      .file-warning {
+        display: none;
+        background: #fee2e2;
+        border: 1px solid #ef4444;
+        color: #991b1b;
+        padding: 14px 16px;
+        border-radius: 8px;
+        margin-bottom: 24px;
+        font-family: system-ui, -apple-system, sans-serif;
+        font-size: 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="file-warning" class="file-warning">
+      <strong>Local server required:</strong> You opened this file directly via
+      <code>file://</code>, so the browser cannot load the app or decrypt the vault.
+      Run <code>npm run dev</code> (or <code>npm run preview</code> after building) in the project
+      folder and open <code>http://localhost:5173/demo-host.html</code> instead.
+    </div>
+
+    <h1>The Clockwork Library — Official Book Page</h1>
+    <p>
+      This page simulates your existing website (WordPress, Webflow, Hugo, static HTML, etc.).
+      Notice that the full book text is <strong>not</strong> embedded in this HTML page, so web
+      scrapers and AI crawlers cannot read it.
+    </p>
+    <p>
+      Click the <strong>Ask the Book</strong> button in the bottom-right corner and enter the demo
+      access code <code>vespera-demo-2026</code> to unlock and chat with the book locally in your
+      browser.
+    </p>
+    <h2>1-Line Embed Snippet</h2>
+    <pre>&lt;script
+  src="https://your-book-ai.pages.dev/embed.js"
+  data-src="https://your-book-ai.pages.dev/?embed=1"
+  data-label="Ask the Book"
+&gt;&lt;/script&gt;</pre>
+
+    <script>
+      if (window.location.protocol === "file:") {
+        document.getElementById("file-warning").style.display = "block";
+      } else {
+        var s = document.createElement("script");
+        s.src = "./embed.js";
+        s.setAttribute("data-src", "./index.html?embed=1");
+        s.setAttribute("data-label", "Ask the Book");
+        document.body.appendChild(s);
+      }
+    </script>
+  </body>
+</html>
