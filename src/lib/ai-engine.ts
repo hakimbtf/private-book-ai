@@ -382,6 +382,26 @@ export class LocalAiEngine {
   }
 }
 
+export interface RemoteModelPreset {
+  id: string;
+  label: string;
+}
+
+export const REMOTE_EDGE_MODELS: RemoteModelPreset[] = [
+  {
+    id: "@cf/meta/llama-3.2-3b-instruct",
+    label: "Llama 3.2 3B (Remote • 0% PC Load)",
+  },
+  {
+    id: "@cf/meta/llama-3.1-8b-instruct-fast",
+    label: "Llama 3.1 8B Fast (Remote • 0% PC Load)",
+  },
+  {
+    id: "@cf/meta/llama-3.2-1b-instruct",
+    label: "Llama 3.2 1B (Remote • 0% PC Load)",
+  },
+];
+
 /**
  * Calls the user's private Cloudflare Workers AI endpoint (`POST /chat`)
  * so 0% of the LLM computation runs on the visitor's PC.
@@ -389,6 +409,7 @@ export class LocalAiEngine {
 export async function askRemoteEdgeAi(params: {
   edgeUrl: string;
   token: string;
+  model?: string;
   bookTitle: string;
   bookAuthor: string;
   question: string;
@@ -408,6 +429,7 @@ export async function askRemoteEdgeAi(params: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       token: params.token,
+      model: params.model,
       bookTitle: params.bookTitle,
       bookAuthor: params.bookAuthor,
       question: params.question,

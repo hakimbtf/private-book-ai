@@ -102,6 +102,14 @@ export default {
         );
       }
 
+      const ALLOWED_MODELS = new Set([
+        "@cf/meta/llama-3.2-1b-instruct",
+        "@cf/meta/llama-3.2-3b-instruct",
+        "@cf/meta/llama-3.1-8b-instruct-fast",
+      ]);
+      const requestedModel = String(body?.model || "").trim();
+      const activeModel = ALLOWED_MODELS.has(requestedModel) ? requestedModel : model;
+
       const question = String(body?.question || "").trim().slice(0, 1000);
       const bookTitle = String(body?.bookTitle || "Book").slice(0, 200);
       const bookAuthor = String(body?.bookAuthor || "Author").slice(0, 200);
@@ -147,7 +155,7 @@ export default {
         { role: "user", content: question },
       ];
 
-      const aiResult = await env.AI.run(model, {
+      const aiResult = await env.AI.run(activeModel, {
         messages,
         temperature: 0.2,
         max_tokens: 512,
@@ -163,7 +171,7 @@ export default {
           answer:
             answer ||
             "The model returned an empty response. Please try rephrasing your question.",
-          model,
+          model: activeModel,
         },
         200,
         { ...corsHeaders, "Cache-Control": "no-store" }

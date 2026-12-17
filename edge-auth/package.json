@@ -8,5 +8,8 @@
   "scripts": {
     "login": "wrangler login",
     "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "private-book-ai": "file:.."
   }
 }

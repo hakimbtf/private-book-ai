@@ -3,6 +3,7 @@ import {
   checkWebGpuSupport,
   LOCAL_MODEL_PRESETS,
   LocalAiEngine,
+  REMOTE_EDGE_MODELS,
   type LocalModelPreset,
 } from "./lib/ai-engine.ts";
 import { decryptBookVault } from "./lib/crypto.ts";
@@ -42,6 +43,7 @@ interface AppState {
   readerToken: string | null;
   edgeAiAvailable: boolean;
   edgeAiModel: string | null;
+  showLocalModels: boolean;
 }
 
 const aiEngine = new LocalAiEngine();
@@ -73,6 +75,7 @@ const state: AppState = {
   readerToken: null,
   edgeAiAvailable: false,
   edgeAiModel: null,
+  showLocalModels: false,
 };
 
 function getAvailablePresets(): LocalModelPreset[] {
@@ -287,6 +290,7 @@ async function handleAskQuestion(rawQuestion: string): Promise<void> {
       const res = await askRemoteEdgeAi({
         edgeUrl: state.edgeAuthUrl,
         token: state.readerToken,
+        model: state.edgeAiModel ?? undefined,
         bookTitle: state.book.title,
         bookAuthor: state.book.author,
         question,
@@ -459,41 +463,59 @@ function renderWorkspace(root: HTMLElement): void {
 
         <div class="topbar-controls">
           ${
-            useEdgeAi && !aiEngine.isReady
-              ? `<span class="pill" title="Runs on Cloudflare edge GPUs">Remote: ${escapeHtml(
-                  state.edgeAiModel ?? "Llama"
-                )}</span>`
-              : ""
-          }
-          <select id="model-select" class="select" aria-label="Choose local AI model">
-            ${availablePresets
-              .map(
+            useEdgeAi && !state.showLocalModels
+              ? `
+            <select id="remote-model-select" class="select" aria-label="Choose remote Cloudflare AI model">
+              ${REMOTE_EDGE_MODELS.map(
                 (m) => `
-              <option value="${escapeHtml(m.id)}" ${
-                  m.id === state.selectedModelId ? "selected" : ""
+                <option value="${escapeHtml(m.id)}" ${
+                  m.id === (state.edgeAiModel || REMOTE_EDGE_MODELS[0].id) ? "selected" : ""
                 }>
-                ${escapeHtml(m.label)}
-              </option>`
-              )
-              .join("")}
-          </select>
-          <button id="load-model-btn" class="btn btn-primary btn-sm" ${
-            aiEngine.isLoading ? "disabled" : ""
-          }>
+                  ${escapeHtml(m.label)}
+                </option>`
+              ).join("")}
+            </select>
+            <button id="toggle-local-ai-btn" class="btn btn-secondary btn-sm" title="Switch to optional in-browser models">
+              Offline Models
+            </button>
+          `
+              : `
+            <select id="model-select" class="select" aria-label="Choose local AI model">
+              ${availablePresets
+                .map(
+                  (m) => `
+                <option value="${escapeHtml(m.id)}" ${
+                    m.id === state.selectedModelId ? "selected" : ""
+                  }>
+                  ${escapeHtml(m.label)}
+                </option>`
+                )
+                .join("")}
+            </select>
+            <button id="load-model-btn" class="btn btn-primary btn-sm" ${
+              aiEngine.isLoading ? "disabled" : ""
+            }>
+              ${
+                aiEngine.isLoading
+                  ? "Loading..."
+                  : aiEngine.currentModelId === state.selectedModelId
+                  ? "Model Ready"
+                  : "Load Local AI"
+              }
+            </button>
             ${
-              aiEngine.isLoading
-                ? "Loading..."
-                : aiEngine.currentModelId === state.selectedModelId
-                ? "Model Ready"
-                : "Load Local AI"
+              aiEngine.isLoading || aiEngine.isReady
+                ? `<button id="unload-model-btn" class="btn btn-secondary btn-sm">${
+                    aiEngine.isLoading ? "Cancel" : "Unload AI"
+                  }</button>`
+                : ""
             }
-          </button>
-          ${
-            aiEngine.isLoading || aiEngine.isReady
-              ? `<button id="unload-model-btn" class="btn btn-secondary btn-sm">${
-                  aiEngine.isLoading ? "Cancel" : "Unload AI"
-                }</button>`
-              : ""
+            ${
+              useEdgeAi
+                ? `<button id="toggle-local-ai-btn" class="btn btn-secondary btn-sm">Back to Remote AI</button>`
+                : ""
+            }
+          `
           }
 
           <button id="neural-search-btn" class="btn btn-secondary btn-sm" ${
@@ -664,6 +686,17 @@ function renderWorkspace(root: HTMLElement): void {
   });
   document.getElementById("toggle-sources-btn")?.addEventListener("click", () => {
     state.showSourcesMobile = !state.showSourcesMobile;
+    render();
+  });
+
+  const remoteModelSelect = document.getElementById("remote-model-select") as HTMLSelectElement | null;
+  remoteModelSelect?.addEventListener("change", () => {
+    state.edgeAiModel = remoteModelSelect.value;
+    render();
+  });
+
+  document.getElementById("toggle-local-ai-btn")?.addEventListener("click", () => {
+    state.showLocalModels = !state.showLocalModels;
     render();
   });
 
