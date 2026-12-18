@@ -252,7 +252,7 @@ async function uploadPdf() {
           Authorization: `Bearer ${accountToken}`,
           "Content-Type": "application/pdf",
         },
-        body: pdfBytes,
+        body: file,
       }
     );
     if (!pdfUpload.ok) {
