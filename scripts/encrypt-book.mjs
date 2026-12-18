@@ -42,12 +42,11 @@ Options:
 `);
 }
 
-async function extractPdfText(inputPath) {
+async function extractPdfText(inputPath, pdfBytes) {
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const bytes = await readFile(inputPath);
   const standardFontDir = path.resolve(process.cwd(), "node_modules/pdfjs-dist/standard_fonts");
   const document = await getDocument({
-    data: new Uint8Array(bytes),
+    data: pdfBytes,
     useSystemFonts: true,
     standardFontDataUrl: `${pathToFileURL(standardFontDir).href}/`,
   }).promise;
@@ -97,9 +96,12 @@ async function main() {
   let author = args.author || "Unknown Author";
   let description = args.description || "Encrypted edition — unlock with your reader access code.";
   let chunks = [];
+  let pdfBase64;
 
   if (ext === ".pdf") {
-    const pdfText = await extractPdfText(resolvedInput);
+    const pdfBytes = await readFile(resolvedInput);
+    pdfBase64 = pdfBytes.toString("base64");
+    const pdfText = await extractPdfText(resolvedInput, new Uint8Array(pdfBytes));
     chunks = chunkBookMarkdown(pdfText, {
       targetWords: Number(args["chunk-words"]) || 220,
       overlapWords: Number(args["overlap-words"]) || 40,
@@ -144,6 +146,7 @@ async function main() {
     description,
     createdAt,
     chunks,
+    ...(pdfBase64 ? { pdfBase64 } : {}),
   };
 
   const encryptedVault = await encryptPayloadNode(payload, passphrase);

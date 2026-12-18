@@ -312,6 +312,22 @@ body {
   grid-template-columns: 1.25fr 0.9fr;
 }
 
+.workspace.show-pdf .main-grid {
+  grid-template-columns: 1fr;
+}
+
+.workspace.show-pdf .chat-pane {
+  display: none;
+}
+
+.pdf-viewer {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: #fff;
+}
+
 .workspace--embed .main-grid {
   grid-template-columns: 1fr;
 }

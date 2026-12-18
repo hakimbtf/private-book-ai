@@ -15,6 +15,7 @@ export interface BookPayload {
   description?: string;
   createdAt: string;
   chunks: BookChunk[];
+  pdfBase64?: string;
 }
 
 export interface EncryptedVaultFile {

@@ -6,7 +6,7 @@ import {
   REMOTE_EDGE_MODELS,
   type LocalModelPreset,
 } from "./lib/ai-engine.ts";
-import { decryptBookVault } from "./lib/crypto.ts";
+import { base64ToBytes, decryptBookVault } from "./lib/crypto.ts";
 import {
   buildExtractiveAnswer,
   hitsToCitations,
@@ -44,6 +44,8 @@ interface AppState {
   edgeAiAvailable: boolean;
   edgeAiModel: string | null;
   showLocalModels: boolean;
+  pdfUrl: string | null;
+  showPdfViewer: boolean;
 }
 
 const aiEngine = new LocalAiEngine();
@@ -76,6 +78,8 @@ const state: AppState = {
   edgeAiAvailable: false,
   edgeAiModel: null,
   showLocalModels: false,
+  pdfUrl: null,
+  showPdfViewer: false,
 };
 
 function getAvailablePresets(): LocalModelPreset[] {
@@ -155,9 +159,18 @@ async function unlockWithPassphrase(passphrase: string): Promise<void> {
     const payload = await decryptBookVault(encryptedVault, decryptionPassphrase);
     state.book = payload;
     state.index = new LocalBookIndex(payload.chunks);
+    if (payload.pdfBase64) {
+      if (state.pdfUrl) URL.revokeObjectURL(state.pdfUrl);
+      const pdfBytes = base64ToBytes(payload.pdfBase64);
+      const pdfCopy = new Uint8Array(pdfBytes.byteLength);
+      pdfCopy.set(pdfBytes);
+      const pdfBlob = new Blob([pdfCopy], { type: "application/pdf" });
+      state.pdfUrl = URL.createObjectURL(pdfBlob);
+    }
     state.messages = [];
     state.activeChunkIds = [];
     state.focusedChapterFilter = "all";
+    state.showPdfViewer = false;
 
     // Scrub #access=... from URL bar after unlocking so it isn't left in browser history
     if (window.location.hash.includes("access=") || window.location.hash.includes("key=")) {
@@ -173,6 +186,9 @@ async function unlockWithPassphrase(passphrase: string): Promise<void> {
 }
 
 function lockVault(): void {
+  if (state.pdfUrl) {
+    URL.revokeObjectURL(state.pdfUrl);
+  }
   state.book = null;
   state.index = null;
   state.messages = [];
@@ -181,6 +197,8 @@ function lockVault(): void {
   state.readerToken = null;
   state.edgeAiAvailable = false;
   state.edgeAiModel = null;
+  state.pdfUrl = null;
+  state.showPdfViewer = false;
   void aiEngine.unload();
   render();
 }
@@ -450,7 +468,7 @@ function renderWorkspace(root: HTMLElement): void {
       : "Local Instant Search";
 
   root.innerHTML = `
-    <div class="workspace ${state.isEmbed ? "workspace--embed" : ""} ${
+    <div class="workspace ${state.isEmbed ? "workspace--embed" : ""} ${state.showPdfViewer ? "show-pdf" : ""} ${
     state.showSourcesMobile ? "show-sources" : ""
   }">
       <header class="topbar">
@@ -524,6 +542,14 @@ function renderWorkspace(root: HTMLElement): void {
             ${state.index?.hasSemanticIndex ? "Neural Search Ready" : "+ Neural Search"}
           </button>
 
+          ${
+            state.pdfUrl
+              ? `<button id="toggle-pdf-btn" class="btn ${state.showPdfViewer ? "btn-primary" : "btn-secondary"} btn-sm">
+                  ${state.showPdfViewer ? "Back to Search" : "View Original PDF"}
+                </button>`
+              : ""
+          }
+
           <button id="toggle-sources-btn" class="btn btn-secondary btn-sm">
             ${state.showSourcesMobile ? "Back to Chat" : `Sources (${book.chunks.length})`}
           </button>
@@ -550,7 +576,9 @@ function renderWorkspace(root: HTMLElement): void {
       }
 
       <div class="main-grid">
-        <section class="chat-pane" aria-label="Private Book Q&A">
+        <section class="chat-pane" aria-label="Private Book Q&A" ${
+          state.showPdfViewer ? 'style="display:none"' : ""
+        }>
           <div id="messages-container" class="messages">
             ${
               state.messages.length === 0
@@ -633,6 +661,16 @@ function renderWorkspace(root: HTMLElement): void {
         </section>
 
         <aside class="source-pane" aria-label="Book Passages & Citations">
+          ${
+            state.showPdfViewer && state.pdfUrl
+              ? `
+          <div class="source-header">
+            <h3>Original PDF</h3>
+            <button id="close-pdf-btn" class="btn btn-secondary btn-sm">Back to Search</button>
+          </div>
+          <iframe class="pdf-viewer" src="${state.pdfUrl}" title="Original PDF document"></iframe>
+          `
+              : `
           <div class="source-header">
             <h3>Book Passages</h3>
             <select id="chapter-filter" class="select" style="width:auto; max-width:210px; padding:4px 8px; font-size:12px;">
@@ -668,6 +706,8 @@ function renderWorkspace(root: HTMLElement): void {
               )
               .join("")}
           </div>
+          `
+          }
         </aside>
       </div>
     </div>
@@ -685,6 +725,16 @@ function renderWorkspace(root: HTMLElement): void {
   });
   document.getElementById("toggle-sources-btn")?.addEventListener("click", () => {
     state.showSourcesMobile = !state.showSourcesMobile;
+    render();
+  });
+  document.getElementById("toggle-pdf-btn")?.addEventListener("click", () => {
+    state.showPdfViewer = !state.showPdfViewer;
+    state.showSourcesMobile = state.showPdfViewer;
+    render();
+  });
+  document.getElementById("close-pdf-btn")?.addEventListener("click", () => {
+    state.showPdfViewer = false;
+    state.showSourcesMobile = false;
     render();
   });
 
@@ -726,6 +776,7 @@ function renderWorkspace(root: HTMLElement): void {
       state.activeChunkIds = [chunkId];
       state.focusedChapterFilter = "all";
       state.showSourcesMobile = true;
+      state.showPdfViewer = false;
       render();
       document.getElementById(`chunk-${chunkId}`)?.scrollIntoView({ behavior: "smooth" });
     });
