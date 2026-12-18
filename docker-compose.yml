@@ -1,0 +1,55 @@
+services:
+  ollama:
+    image: ollama/ollama:0.6.8
+    restart: unless-stopped
+    volumes:
+      - ollama:/root/.ollama
+    expose:
+      - "11434"
+
+  ollama-model:
+    image: ollama/ollama:0.6.8
+    depends_on:
+      - ollama
+    volumes:
+      - ollama:/root/.ollama
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["ollama pull llama3.2:3b"]
+    restart: "no"
+
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      UPLOAD_APP_TOKEN: ${UPLOAD_APP_TOKEN:?Set UPLOAD_APP_TOKEN in .env}
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: llama3.2:3b
+      SESSION_TTL_MINUTES: "30"
+      MAX_UPLOAD_MB: "50"
+    depends_on:
+      - ollama
+      - ollama-model
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+volumes:
+  ollama:
+  caddy_data:
+  caddy_config:

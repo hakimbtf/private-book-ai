@@ -30,6 +30,12 @@ export default defineConfig({
     target: "es2022",
     outDir: "dist",
     sourcemap: false,
+    rollupOptions: {
+      input: {
+        main: "index.html",
+        upload: "upload.html",
+      },
+    },
   },
   optimizeDeps: {
     exclude: ["@huggingface/transformers"],

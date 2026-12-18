@@ -9,7 +9,9 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "encrypt-book": "node scripts/encrypt-book.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "server:up": "docker compose up --build -d",
+    "server:down": "docker compose down"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
