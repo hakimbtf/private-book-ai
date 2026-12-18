@@ -7,6 +7,10 @@ compatibility_date = "2025-01-01"
 [ai]
 binding = "AI"
 
+[[kv_namespaces]]
+binding = "UPLOAD_SESSIONS"
+id = "6696fcd1e2d94daeaa068d3f41b723d4"
+
 [vars]
 # Restrict to your GitHub Pages origin in production
 ALLOWED_ORIGIN = "https://hakimbtf.github.io"

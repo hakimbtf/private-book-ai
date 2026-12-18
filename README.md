@@ -107,24 +107,14 @@ npm run build
 npm run dev
 ```
 
-## Private Server: Upload Any PDF
+## Cloudflare: Upload Any PDF
 
-This repository also includes a self-hosted upload page at `/upload.html`. It runs the
-PDF parser and an Ollama open-weight model in Docker containers on your server. PDF
-bytes and extracted text are not sent to OpenAI, Google, Anthropic, or another hosted
-inference API. Uploads are held in memory, expire after 30 minutes, and are not written
-to disk.
+Open `/upload.html` on the GitHub Pages app. The browser parses the PDF and creates
+temporary text passages; only those passages are sent to the existing Cloudflare Worker.
+The Worker stores each session in Cloudflare KV for 30 minutes, searches the passages,
+and runs open-weights Workers AI on Cloudflare.
 
-1. Copy `.env.example` to `.env` and set a strong `UPLOAD_APP_TOKEN`.
-2. Set `APP_DOMAIN` to the public hostname, or use `localhost` for local testing.
-3. Start the stack:
-   ```bash
-   docker compose up --build -d
-   ```
-4. Open `https://<domain>/upload.html` and enter the access token.
-
-The page is exposed only through Caddy over HTTPS and the API requires the bearer
-token. For a completely internal deployment, set `APP_DOMAIN=localhost` and keep the
-published ports behind your private network or VPN.
+No PDF bytes or extracted passages are sent to OpenAI, Google, Anthropic, or another
+external inference provider. End Session deletes the temporary KV session immediately.
 
 Demo passphrase for the included sample vault (without `VITE_EDGE_AUTH_URL`): `vespera-demo-2026`.

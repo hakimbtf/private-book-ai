@@ -1,4 +1,5 @@
 import "./upload.css";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 interface UploadResult {
   sessionId: string;
@@ -21,10 +22,13 @@ interface ChatResult {
 }
 
 const app = document.getElementById("app") as HTMLElement;
-let token = sessionStorage.getItem("private-pdf-token") || "";
 let sessionId = "";
 let pdfUrl = "";
 let fileName = "";
+const uploadWorkerUrl =
+  new URLSearchParams(window.location.search).get("worker") ||
+  (import.meta.env.VITE_EDGE_AUTH_URL as string | undefined) ||
+  "https://private-book-edge-auth.hakimbtf.workers.dev";
 
 function escapeHtml(raw: string): string {
   return raw
@@ -44,13 +48,12 @@ function renderUpload(status = "") {
           <strong>Private PDF Chat</strong>
         </div>
         <div class="controls">
-          <input id="token-input" class="token" type="password" autocomplete="off"
-            placeholder="Access token" value="${escapeHtml(token)}" />
+          <span class="pill">Cloudflare • 30-minute session</span>
         </div>
       </header>
       <section class="upload-card">
         <h1>Upload a PDF</h1>
-        <p>The PDF is processed by this server and held only in memory for 30 minutes.</p>
+        <p>The PDF is read in your browser. Extracted passages are sent to Cloudflare Workers AI and held for 30 minutes.</p>
         <input id="pdf-input" class="file-input" type="file" accept="application/pdf" />
         <button id="upload-btn" class="btn btn-primary" type="button">Upload &amp; Chat</button>
         <div id="upload-status" class="status ${status.startsWith("Error") ? "error" : ""}">
@@ -64,11 +67,8 @@ function renderUpload(status = "") {
 }
 
 async function uploadPdf() {
-  const tokenInput = document.getElementById("token-input") as HTMLInputElement;
   const fileInput = document.getElementById("pdf-input") as HTMLInputElement;
   const status = document.getElementById("upload-status") as HTMLElement;
-  token = tokenInput.value.trim();
-  sessionStorage.setItem("private-pdf-token", token);
 
   const file = fileInput.files?.[0];
   if (!file) {
@@ -82,20 +82,57 @@ async function uploadPdf() {
     return;
   }
 
-  status.textContent = "Encrypting transport and uploading...";
+  status.textContent = "Reading PDF locally and preparing passages...";
   status.className = "status";
 
   if (pdfUrl) URL.revokeObjectURL(pdfUrl);
   pdfUrl = URL.createObjectURL(file);
   fileName = file.name;
 
-  const form = new FormData();
-  form.append("file", file);
   try {
-    const response = await fetch("./api/upload", {
+    const pdfBytes = new Uint8Array(await file.arrayBuffer());
+    const document = await getDocument({
+      data: pdfBytes,
+      useSystemFonts: true,
+    }).promise;
+    const pageCount = document.numPages;
+    const chunks: Array<{ id: string; page: number; text: string }> = [];
+
+    for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
+      const page = await document.getPage(pageNumber);
+      const content = await page.getTextContent();
+      const text = content.items
+        .map((item) => ("str" in item ? item.str : ""))
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const words = text.split(/\s+/);
+      for (let offset = 0; offset < words.length; offset += 220) {
+        const passage = words.slice(offset, offset + 220).join(" ").trim();
+        if (passage) {
+          chunks.push({
+            id: `p${pageNumber}-c${chunks.length + 1}`,
+            page: pageNumber,
+            text: passage,
+          });
+        }
+      }
+    }
+    await document.destroy();
+
+    if (!chunks.length) {
+      throw new Error("No selectable text was found in this PDF.");
+    }
+
+    status.textContent = "Creating Cloudflare session...";
+    const response = await fetch(`${uploadWorkerUrl.replace(/\/$/, "")}/upload-session`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
-      body: form,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: file.name,
+        pageCount,
+        chunks,
+      }),
     });
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
@@ -170,11 +207,10 @@ async function askQuestion(event: SubmitEvent) {
   messages.scrollTop = messages.scrollHeight;
 
   try {
-    const response = await fetch("./api/chat", {
+    const response = await fetch(`${uploadWorkerUrl.replace(/\/$/, "")}/upload-chat`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ sessionId, question }),
     });
@@ -213,11 +249,10 @@ async function askQuestion(event: SubmitEvent) {
 
 async function endSession() {
   if (sessionId) {
-    await fetch("./api/session/end", {
+    await fetch(`${uploadWorkerUrl.replace(/\/$/, "")}/upload-end`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ sessionId }),
     }).catch(() => undefined);
