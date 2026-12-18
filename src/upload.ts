@@ -44,7 +44,7 @@ function renderUpload(status = "") {
     <main class="shell">
       <header class="topbar">
         <div class="brand">
-          <span class="pill">Private Server</span>
+          <span class="pill">Cloudflare</span>
           <strong>Private PDF Chat</strong>
         </div>
         <div class="controls">
@@ -152,7 +152,7 @@ function renderWorkspace(result: UploadResult) {
     <main class="shell">
       <header class="topbar">
         <div class="brand">
-          <span class="pill">Private Server</span>
+          <span class="pill">Cloudflare</span>
           <strong>${escapeHtml(result.title)}</strong>
         </div>
         <div class="controls">
