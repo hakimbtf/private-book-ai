@@ -299,6 +299,7 @@ body {
   min-height: 0;
   border: 0;
   background: #fff;
+  user-select: none;
 }
 
 .workspace--embed .main-grid {

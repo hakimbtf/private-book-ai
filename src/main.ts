@@ -670,7 +670,7 @@ function renderWorkspace(root: HTMLElement): void {
             <h3>Original PDF</h3>
             <button id="close-pdf-btn" class="btn btn-secondary btn-sm">Back to Search</button>
           </div>
-          <iframe class="pdf-viewer" src="${state.pdfUrl}#page=${state.pdfPageNumber}&view=FitH&toolbar=1&navpanes=0" title="Original PDF document, page ${state.pdfPageNumber}"></iframe>
+          <iframe class="pdf-viewer" src="${state.pdfUrl}#page=${state.pdfPageNumber}&view=FitH&toolbar=0&navpanes=0" title="Original PDF document, page ${state.pdfPageNumber}"></iframe>
           `
               : `
           <div class="source-header">
@@ -716,6 +716,9 @@ function renderWorkspace(root: HTMLElement): void {
   `;
 
   document.getElementById("lock-btn")?.addEventListener("click", lockVault);
+  document.querySelector(".source-pane")?.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+  });
   document.getElementById("load-model-btn")?.addEventListener("click", () => {
     void handleLoadLocalModel();
   });

@@ -389,12 +389,12 @@ export interface RemoteModelPreset {
 
 export const REMOTE_EDGE_MODELS: RemoteModelPreset[] = [
   {
-    id: "@cf/meta/llama-3.2-3b-instruct",
-    label: "Llama 3.2 3B (Remote • 0% PC Load)",
-  },
-  {
     id: "@cf/meta/llama-3.1-8b-instruct-fast",
     label: "Llama 3.1 8B Fast (Remote • 0% PC Load)",
+  },
+  {
+    id: "@cf/meta/llama-3.2-3b-instruct",
+    label: "Llama 3.2 3B (Remote • 0% PC Load)",
   },
   {
     id: "@cf/meta/llama-3.2-1b-instruct",

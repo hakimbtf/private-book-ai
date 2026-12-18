@@ -222,6 +222,7 @@ body {
   height: 100%;
   border: 0;
   background: white;
+  user-select: none;
 }
 
 .auth-shell {

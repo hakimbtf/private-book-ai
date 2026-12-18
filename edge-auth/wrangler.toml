@@ -25,8 +25,8 @@ bucket_name = "private-pdf-store"
 ALLOWED_ORIGIN = "https://hakimbtf.github.io"
 # Full URL to your encrypted vault on GitHub Pages:
 VAULT_ORIGIN_URL = "https://hakimbtf.github.io/private-book-ai/vault/book.enc.json"
-# Lightweight, fast open-weights model on Cloudflare Workers AI:
-AI_MODEL = "@cf/meta/llama-3.2-3b-instruct"
+# Best allowed general-purpose free-tier model on Cloudflare Workers AI:
+AI_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast"
 
 # Set secrets via CLI before deploying (`cd edge-auth`):
 #   npx wrangler secret put READER_TOKENS

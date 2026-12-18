@@ -349,7 +349,7 @@ function renderWorkspace(title: string, messages: StoredMessage[], loadingPdf = 
           ${loadingPdf
             ? `<div class="reopen-pdf" role="status" aria-live="polite">Loading the original PDF from Cloudflare...</div>`
             : pdfUrl
-            ? `<iframe id="pdf-frame" class="pdf-frame" src="${pdfUrl}#page=1&view=FitH" title="Original PDF"></iframe>`
+            ? `<iframe id="pdf-frame" class="pdf-frame" src="${pdfUrl}#page=1&view=FitH&toolbar=0&navpanes=0" title="Original PDF"></iframe>`
             : `<div class="reopen-pdf">The original PDF was not stored. Upload it again to view it while chatting.</div>`}
         </aside>
       </div>
@@ -357,6 +357,9 @@ function renderWorkspace(title: string, messages: StoredMessage[], loadingPdf = 
   `;
   document.getElementById("home-btn")?.addEventListener("click", () => void renderHome());
   document.getElementById("chat-form")?.addEventListener("submit", askQuestion);
+  document.querySelector(".pdf-pane")?.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+  });
   document.querySelectorAll<HTMLButtonElement>("[data-page]").forEach((button) => {
     button.addEventListener("click", () => openCitationPage(button.dataset.page || "1"));
   });
@@ -365,9 +368,10 @@ function renderWorkspace(title: string, messages: StoredMessage[], loadingPdf = 
 function attachPdfToWorkspace(success = true) {
   const pane = document.querySelector(".pdf-pane") as HTMLElement | null;
   if (!pane) return;
+  pane.addEventListener("contextmenu", (event) => event.preventDefault());
   if (success && pdfUrl) {
     pane.innerHTML =
-      `<iframe id="pdf-frame" class="pdf-frame" src="${pdfUrl}#page=1&view=FitH&toolbar=1&navpanes=0" title="Original PDF"></iframe>`;
+      `<iframe id="pdf-frame" class="pdf-frame" src="${pdfUrl}#page=1&view=FitH&toolbar=0&navpanes=0" title="Original PDF"></iframe>`;
   } else {
     pane.innerHTML =
       `<div class="reopen-pdf">The original PDF could not be loaded. Try reopening this chat.</div>`;
@@ -442,7 +446,7 @@ function openCitationPage(page: string) {
   if (!pdfUrl) return;
   const frame = document.getElementById("pdf-frame") as HTMLIFrameElement | null;
   if (!frame) return;
-  const exactPageUrl = `${pdfUrl}#page=${encodeURIComponent(page)}&view=FitH&toolbar=1&navpanes=0`;
+  const exactPageUrl = `${pdfUrl}#page=${encodeURIComponent(page)}&view=FitH&toolbar=0&navpanes=0`;
   frame.src = "about:blank";
   requestAnimationFrame(() => {
     frame.src = exactPageUrl;
