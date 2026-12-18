@@ -18,25 +18,6 @@
   --radius: 12px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #141210;
-    --surface: #1d1a16;
-    --surface-muted: #27231e;
-    --border: #383129;
-    --text: #f3ede4;
-    --text-muted: #b0a596;
-    --accent: #e08b44;
-    --accent-hover: #f09e58;
-    --accent-soft: #312316;
-    --success: #86efac;
-    --success-bg: #143320;
-    --danger: #fca5a5;
-    --danger-bg: #3b1515;
-    --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
-  }
-}
-
 * {
   box-sizing: border-box;
 }
@@ -310,14 +291,6 @@ body {
   min-height: 0;
   display: grid;
   grid-template-columns: 1.25fr 0.9fr;
-}
-
-.workspace.show-pdf .main-grid {
-  grid-template-columns: 1fr;
-}
-
-.workspace.show-pdf .chat-pane {
-  display: none;
 }
 
 .pdf-viewer {

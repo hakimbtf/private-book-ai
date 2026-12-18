@@ -11,6 +11,7 @@ interface SectionBlock {
   chapterIndex: number;
   chapterTitle: string;
   sectionTitle?: string;
+  pageNumber?: number;
   body: string;
 }
 
@@ -50,6 +51,9 @@ export function chunkBookMarkdown(rawText: string, options: ChunkOptions = {}): 
         chapterIndex: currentChapterIndex || 1,
         chapterTitle: currentChapterTitle,
         sectionTitle: currentSectionTitle,
+        pageNumber: currentSectionTitle?.match(/^Page\s+(\d+)$/i)
+          ? Number(currentSectionTitle.match(/^Page\s+(\d+)$/i)![1])
+          : undefined,
         body,
       });
     }
@@ -100,6 +104,7 @@ export function chunkBookMarkdown(rawText: string, options: ChunkOptions = {}): 
         chapterIndex: block.chapterIndex,
         chapterTitle: block.chapterTitle,
         sectionTitle: block.sectionTitle,
+        pageNumber: block.pageNumber,
         chunkIndex: globalIndex,
         wordCount: countWords(text),
         text,

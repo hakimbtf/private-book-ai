@@ -222,6 +222,7 @@ export function hitsToCitations(hits: SearchHit[]): ChatCitation[] {
     chunkId: hit.chunk.id,
     chapterTitle: hit.chunk.chapterTitle,
     sectionTitle: hit.chunk.sectionTitle,
+    pageNumber: hit.chunk.pageNumber,
     excerpt:
       hit.chunk.text.length > 240
         ? `${hit.chunk.text.slice(0, 237).trimEnd()}...`

@@ -46,6 +46,7 @@ interface AppState {
   showLocalModels: boolean;
   pdfUrl: string | null;
   showPdfViewer: boolean;
+  pdfPageNumber: number;
 }
 
 const aiEngine = new LocalAiEngine();
@@ -80,6 +81,7 @@ const state: AppState = {
   showLocalModels: false,
   pdfUrl: null,
   showPdfViewer: false,
+  pdfPageNumber: 1,
 };
 
 function getAvailablePresets(): LocalModelPreset[] {
@@ -170,7 +172,8 @@ async function unlockWithPassphrase(passphrase: string): Promise<void> {
     state.messages = [];
     state.activeChunkIds = [];
     state.focusedChapterFilter = "all";
-    state.showPdfViewer = false;
+    state.showPdfViewer = Boolean(state.pdfUrl);
+    state.pdfPageNumber = 1;
 
     // Scrub #access=... from URL bar after unlocking so it isn't left in browser history
     if (window.location.hash.includes("access=") || window.location.hash.includes("key=")) {
@@ -199,6 +202,7 @@ function lockVault(): void {
   state.edgeAiModel = null;
   state.pdfUrl = null;
   state.showPdfViewer = false;
+  state.pdfPageNumber = 1;
   void aiEngine.unload();
   render();
 }
@@ -628,8 +632,8 @@ function renderWorkspace(root: HTMLElement): void {
                       ${msg.citations
                         .map(
                           (cit, idx) => `
-                        <button class="citation-btn" data-cite-id="${escapeHtml(cit.chunkId)}">
-                          [Source ${idx + 1}: ${escapeHtml(cit.chapterTitle)}]
+                        <button class="citation-btn" data-cite-id="${escapeHtml(cit.chunkId)}" data-page="${cit.pageNumber ?? 1}">
+                          [Source ${idx + 1}: ${escapeHtml(cit.chapterTitle)}${cit.pageNumber ? ` • Page ${cit.pageNumber}` : ""}]
                         </button>`
                         )
                         .join("")}
@@ -668,7 +672,7 @@ function renderWorkspace(root: HTMLElement): void {
             <h3>Original PDF</h3>
             <button id="close-pdf-btn" class="btn btn-secondary btn-sm">Back to Search</button>
           </div>
-          <iframe class="pdf-viewer" src="${state.pdfUrl}" title="Original PDF document"></iframe>
+          <iframe class="pdf-viewer" src="${state.pdfUrl}#page=${state.pdfPageNumber}&view=FitH&toolbar=1&navpanes=0" title="Original PDF document, page ${state.pdfPageNumber}"></iframe>
           `
               : `
           <div class="source-header">
@@ -776,7 +780,8 @@ function renderWorkspace(root: HTMLElement): void {
       state.activeChunkIds = [chunkId];
       state.focusedChapterFilter = "all";
       state.showSourcesMobile = true;
-      state.showPdfViewer = false;
+      state.showPdfViewer = Boolean(state.pdfUrl);
+      state.pdfPageNumber = Number(btn.dataset.page || "1");
       render();
       document.getElementById(`chunk-${chunkId}`)?.scrollIntoView({ behavior: "smooth" });
     });

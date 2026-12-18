@@ -6,6 +6,7 @@ export interface BookChunk {
   chunkIndex: number;
   wordCount: number;
   text: string;
+  pageNumber?: number;
 }
 
 export interface BookPayload {
@@ -51,6 +52,7 @@ export interface ChatCitation {
   chunkId: string;
   chapterTitle: string;
   sectionTitle?: string;
+  pageNumber?: number;
   excerpt: string;
   score: number;
 }
