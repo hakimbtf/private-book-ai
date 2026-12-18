@@ -107,6 +107,7 @@ npm run build
 npm run dev
 ```
 
+
 ## Cloudflare: Upload Any PDF
 
 Open `/upload.html` on the GitHub Pages app. The browser parses the PDF and creates
@@ -116,5 +117,18 @@ and runs open-weights Workers AI on Cloudflare.
 
 No PDF bytes or extracted passages are sent to OpenAI, Google, Anthropic, or another
 external inference provider. End Session deletes the temporary KV session immediately.
+
+## Use It as a VS Code Agent
+
+The Cloudflare Worker exposes an OpenAI-compatible chat endpoint:
+
+- Models: `GET https://private-book-edge-auth.hakimbtf.workers.dev/v1/models`
+- Chat: `POST https://private-book-edge-auth.hakimbtf.workers.dev/v1/chat/completions`
+- Authorization: `Bearer <READER_TOKENS value>`
+
+The included `.continue/config.yaml` uses this endpoint. Replace
+`replace-with-your-reader-bearer-token` with a token listed in the Worker
+`READER_TOKENS` secret. The model runs on Cloudflare Workers AI; VS Code sends no
+code or prompts to a local LLM process.
 
 Demo passphrase for the included sample vault (without `VITE_EDGE_AUTH_URL`): `vespera-demo-2026`.

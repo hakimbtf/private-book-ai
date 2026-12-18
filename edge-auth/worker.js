@@ -37,6 +37,31 @@ export default {
       );
     }
 
+    if (request.method === "GET" && url.pathname === "/v1/models") {
+      const authorized = isBearerAuthorized(request, env.READER_TOKENS);
+      if (!authorized) {
+        return jsonResponse({ error: { message: "Invalid bearer token.", type: "auth_error" } }, 401, corsHeaders);
+      }
+      const models = [
+        "@cf/meta/llama-3.2-1b-instruct",
+        "@cf/meta/llama-3.2-3b-instruct",
+        "@cf/meta/llama-3.1-8b-instruct-fast",
+      ];
+      return jsonResponse(
+        {
+          object: "list",
+          data: models.map((id) => ({
+            id,
+            object: "model",
+            owned_by: "cloudflare",
+            type: "chat",
+          })),
+        },
+        200,
+        corsHeaders
+      );
+    }
+
     if (request.method !== "POST") {
       return jsonResponse({ error: "Not found" }, 404, corsHeaders);
     }
@@ -46,6 +71,74 @@ export default {
       body = await request.json();
     } catch {
       return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders);
+    }
+
+    if (url.pathname === "/v1/chat/completions") {
+      const authorized = isBearerAuthorized(request, env.READER_TOKENS);
+      if (!authorized) {
+        return jsonResponse({ error: { message: "Invalid bearer token.", type: "auth_error" } }, 401, corsHeaders);
+      }
+      if (!env.AI) {
+        return jsonResponse({ error: { message: "Workers AI is not configured.", type: "server_error" } }, 500, corsHeaders);
+      }
+
+      const allowedModels = new Set([
+        "@cf/meta/llama-3.2-1b-instruct",
+        "@cf/meta/llama-3.2-3b-instruct",
+        "@cf/meta/llama-3.1-8b-instruct-fast",
+      ]);
+      const requestedModel = String(body?.model || model).trim();
+      const activeModel = allowedModels.has(requestedModel) ? requestedModel : model;
+      const messages = Array.isArray(body?.messages)
+        ? body.messages
+            .filter((message) =>
+              ["system", "user", "assistant"].includes(message?.role) &&
+              typeof message?.content === "string"
+            )
+            .slice(-20)
+            .map((message) => ({
+              role: message.role,
+              content: message.content.slice(0, 8000),
+            }))
+        : [];
+
+      if (!messages.length) {
+        return jsonResponse({ error: { message: "Messages are required.", type: "invalid_request_error" } }, 400, corsHeaders);
+      }
+
+      const aiResult = await env.AI.run(activeModel, {
+        messages,
+        temperature: typeof body?.temperature === "number"
+          ? Math.max(0, Math.min(2, body.temperature))
+          : 0.2,
+        max_tokens: typeof body?.max_tokens === "number"
+          ? Math.max(1, Math.min(2048, Math.floor(body.max_tokens)))
+          : 512,
+      });
+      const answer =
+        typeof aiResult === "string"
+          ? aiResult
+          : String(aiResult?.response || aiResult?.result?.response || "").trim();
+      const now = Math.floor(Date.now() / 1000);
+      const responseBody = {
+        id: `chatcmpl-${crypto.randomUUID()}`,
+        object: "chat.completion",
+        created: now,
+        model: activeModel,
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: answer },
+            finish_reason: "stop",
+          },
+        ],
+        usage: {
+          prompt_tokens: 0,
+          completion_tokens: 0,
+          total_tokens: 0,
+        },
+      };
+      return jsonResponse(responseBody, 200, { ...corsHeaders, "Cache-Control": "no-store" });
     }
 
     if (url.pathname === "/account/register") {
@@ -480,6 +573,18 @@ function constantTimeIncludes(list, target) {
     }
   }
   return matched;
+}
+
+function isBearerAuthorized(request, readerTokens) {
+  const authorization = request.headers.get("Authorization") || "";
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+  if (!match) return false;
+  const submittedToken = match[1].trim();
+  const validTokens = String(readerTokens || "")
+    .split(",")
+    .map((token) => token.trim())
+    .filter(Boolean);
+  return validTokens.length > 0 && constantTimeIncludes(validTokens, submittedToken);
 }
 
 function tokenize(text) {

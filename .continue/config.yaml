@@ -1,0 +1,14 @@
+name: Cloudflare Private LLM
+version: 1.0.0
+schema: v1
+
+models:
+  - name: Cloudflare Llama 3.2 3B
+    provider: openai
+    model: "@cf/meta/llama-3.2-3b-instruct"
+    apiBase: https://private-book-edge-auth.hakimbtf.workers.dev/v1
+    apiKey: "replace-with-your-reader-bearer-token"
+    roles:
+      - chat
+      - edit
+      - apply
