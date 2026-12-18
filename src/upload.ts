@@ -38,6 +38,7 @@ let accountUsername = localStorage.getItem("private-pdf-account-name") || "";
 let chatId = "";
 let pdfUrl = "";
 let fileName = "";
+const pdfUrlCache = new Map<string, string>();
 
 function escapeHtml(raw: string): string {
   return raw
@@ -186,6 +187,8 @@ async function logout() {
   accountUsername = "";
   chatId = "";
   if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+  for (const cachedUrl of pdfUrlCache.values()) URL.revokeObjectURL(cachedUrl);
+  pdfUrlCache.clear();
   pdfUrl = "";
   localStorage.removeItem("private-pdf-account-token");
   localStorage.removeItem("private-pdf-account-name");
@@ -274,7 +277,13 @@ async function openChat(id: string) {
   }
   chatId = id;
   fileName = result.data.chat.title;
-  if (result.data.chat.hasPdf) {
+  const cachedPdfUrl = pdfUrlCache.get(id);
+  if (cachedPdfUrl) {
+    if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+    pdfUrl = cachedPdfUrl;
+  } else if (result.data.chat.hasPdf) {
+    pdfUrl = "";
+    renderWorkspace(result.data.chat.title, result.data.messages as StoredMessage[], true);
     const pdfResult = await fetch(`${uploadWorkerUrl.replace(/\/$/, "")}/account/chat-pdf`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -283,21 +292,31 @@ async function openChat(id: string) {
     if (pdfResult.ok) {
       if (pdfUrl) URL.revokeObjectURL(pdfUrl);
       pdfUrl = URL.createObjectURL(await pdfResult.blob());
+      pdfUrlCache.set(id, pdfUrl);
+      attachPdfToWorkspace();
     } else {
       pdfUrl = "";
+      attachPdfToWorkspace(false);
     }
   } else {
     pdfUrl = "";
   }
-  renderWorkspace(result.data.chat.title, result.data.messages as StoredMessage[]);
+  if (!result.data.chat.hasPdf || cachedPdfUrl) {
+    renderWorkspace(result.data.chat.title, result.data.messages as StoredMessage[]);
+  }
 }
 
 async function deleteChat(id: string) {
   await post("/account/chat-delete", { token: accountToken, chatId: id });
+  const cachedUrl = pdfUrlCache.get(id);
+  if (cachedUrl) {
+    URL.revokeObjectURL(cachedUrl);
+    pdfUrlCache.delete(id);
+  }
   await loadChatList();
 }
 
-function renderWorkspace(title: string, messages: StoredMessage[]) {
+function renderWorkspace(title: string, messages: StoredMessage[], loadingPdf = false) {
   app.innerHTML = `
     <main class="shell">
       <header class="topbar">
@@ -327,7 +346,9 @@ function renderWorkspace(title: string, messages: StoredMessage[]) {
           </form>
         </section>
         <aside class="pdf-pane" aria-label="Original PDF">
-          ${pdfUrl
+          ${loadingPdf
+            ? `<div class="reopen-pdf" role="status" aria-live="polite">Loading the original PDF from Cloudflare...</div>`
+            : pdfUrl
             ? `<iframe id="pdf-frame" class="pdf-frame" src="${pdfUrl}#page=1&view=FitH" title="Original PDF"></iframe>`
             : `<div class="reopen-pdf">The original PDF was not stored. Upload it again to view it while chatting.</div>`}
         </aside>
@@ -339,6 +360,18 @@ function renderWorkspace(title: string, messages: StoredMessage[]) {
   document.querySelectorAll<HTMLButtonElement>("[data-page]").forEach((button) => {
     button.addEventListener("click", () => openCitationPage(button.dataset.page || "1"));
   });
+}
+
+function attachPdfToWorkspace(success = true) {
+  const pane = document.querySelector(".pdf-pane") as HTMLElement | null;
+  if (!pane) return;
+  if (success && pdfUrl) {
+    pane.innerHTML =
+      `<iframe id="pdf-frame" class="pdf-frame" src="${pdfUrl}#page=1&view=FitH&toolbar=1&navpanes=0" title="Original PDF"></iframe>`;
+  } else {
+    pane.innerHTML =
+      `<div class="reopen-pdf">The original PDF could not be loaded. Try reopening this chat.</div>`;
+  }
 }
 
 function renderStoredMessage(message: StoredMessage): string {
