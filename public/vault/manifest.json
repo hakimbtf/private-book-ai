@@ -5,5 +5,5 @@
   "chunkCount": 2750,
   "chapterCount": 29,
   "createdAt": "2026-12-18T11:36:42.120Z",
-  "passphraseHint": "Use the local .vault-passphrase file to unlock this edition."
+  "passphraseHint": "Enter the reader access token provided by the administrator."
 }
