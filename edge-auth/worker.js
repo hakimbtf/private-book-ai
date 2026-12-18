@@ -48,6 +48,166 @@ export default {
       return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders);
     }
 
+    if (url.pathname === "/account/register") {
+      if (!env.DB) return jsonResponse({ error: "Account database is not configured." }, 500, corsHeaders);
+      const username = normalizeUsername(body?.username);
+      const password = String(body?.password || "");
+      if (username.length < 3 || username.length > 32) {
+        return jsonResponse({ error: "Username must be 3 to 32 characters." }, 400, corsHeaders);
+      }
+      if (password.length < 8 || password.length > 128) {
+        return jsonResponse({ error: "Password must be 8 to 128 characters." }, 400, corsHeaders);
+      }
+      const existing = await env.DB.prepare(
+        "SELECT id FROM users WHERE username = ?"
+      ).bind(username).first();
+      if (existing) {
+        return jsonResponse({ error: "That username is already registered." }, 409, corsHeaders);
+      }
+
+      const salt = randomHex(16);
+      const passwordHash = await hashPassword(password, salt);
+      const userId = crypto.randomUUID();
+      const createdAt = new Date().toISOString();
+      await env.DB.prepare(
+        "INSERT INTO users (id, username, password_salt, password_hash, created_at) VALUES (?, ?, ?, ?, ?)"
+      ).bind(userId, username, salt, passwordHash, createdAt).run();
+      const token = await createAuthSession(env.DB, userId);
+      return jsonResponse({ token, username }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+    }
+
+    if (url.pathname === "/account/login") {
+      if (!env.DB) return jsonResponse({ error: "Account database is not configured." }, 500, corsHeaders);
+      const username = normalizeUsername(body?.username);
+      const password = String(body?.password || "");
+      const user = await env.DB.prepare(
+        "SELECT id, username, password_salt, password_hash FROM users WHERE username = ?"
+      ).bind(username).first();
+      if (!user) {
+        return jsonResponse({ error: "Invalid username or password." }, 401, corsHeaders);
+      }
+      const passwordHash = await hashPassword(password, user.password_salt);
+      if (!constantTimeHexEqual(passwordHash, user.password_hash)) {
+        return jsonResponse({ error: "Invalid username or password." }, 401, corsHeaders);
+      }
+      const token = await createAuthSession(env.DB, user.id);
+      return jsonResponse({ token, username: user.username }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+    }
+
+    if (url.pathname === "/account/logout") {
+      if (env.DB) await revokeAuthSession(env.DB, String(body?.token || ""));
+      return jsonResponse({ ok: true }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+    }
+
+    if (url.pathname.startsWith("/account/")) {
+      if (!env.DB) return jsonResponse({ error: "Account database is not configured." }, 500, corsHeaders);
+      const user = await getAuthUser(env.DB, String(body?.token || ""));
+      if (!user) return jsonResponse({ error: "Please log in again." }, 401, corsHeaders);
+
+      if (url.pathname === "/account/chats") {
+        const result = await env.DB.prepare(
+          "SELECT id, title, page_count, created_at, updated_at FROM chats WHERE user_id = ? ORDER BY updated_at DESC"
+        ).bind(user.id).all();
+        return jsonResponse({ chats: result.results || [] }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
+
+      if (url.pathname === "/account/chat-create") {
+        const title = String(body?.title || "Uploaded PDF").slice(0, 200);
+        const pageCount = Math.max(1, Math.min(2000, Number(body?.pageCount) || 1));
+        const chunks = sanitizeChunks(body?.chunks, pageCount);
+        if (!chunks.length) return jsonResponse({ error: "No readable PDF passages were found." }, 400, corsHeaders);
+        const chatId = crypto.randomUUID();
+        const now = new Date().toISOString();
+        await env.DB.prepare(
+          "INSERT INTO chats (id, user_id, title, page_count, chunks_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        ).bind(chatId, user.id, title, pageCount, JSON.stringify(chunks), now, now).run();
+        return jsonResponse({ chatId, title, pageCount, chunkCount: chunks.length }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
+
+      if (url.pathname === "/account/chat-load") {
+        const chatId = String(body?.chatId || "").trim();
+        const chat = await env.DB.prepare(
+          "SELECT id, title, page_count, chunks_json, created_at, updated_at FROM chats WHERE id = ? AND user_id = ?"
+        ).bind(chatId, user.id).first();
+        if (!chat) return jsonResponse({ error: "Chat not found." }, 404, corsHeaders);
+        const messageResult = await env.DB.prepare(
+          "SELECT id, role, content, citations_json, created_at FROM messages WHERE chat_id = ? ORDER BY created_at ASC"
+        ).bind(chatId).all();
+        const messages = (messageResult.results || []).map((message) => ({
+          id: message.id,
+          role: message.role,
+          content: message.content,
+          citations: JSON.parse(message.citations_json || "[]"),
+          timestamp: message.created_at,
+        }));
+        return jsonResponse({
+          chat: {
+            id: chat.id,
+            title: chat.title,
+            pageCount: chat.page_count,
+            chunks: JSON.parse(chat.chunks_json),
+          },
+          messages,
+        }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
+
+      if (url.pathname === "/account/chat-send") {
+        if (!env.AI) return jsonResponse({ error: "Workers AI binding [ai] is not enabled." }, 500, corsHeaders);
+        const chatId = String(body?.chatId || "").trim();
+        const question = String(body?.question || "").trim().slice(0, 1000);
+        if (!question) return jsonResponse({ error: "Question is required." }, 400, corsHeaders);
+        const chat = await env.DB.prepare(
+          "SELECT id, title, chunks_json FROM chats WHERE id = ? AND user_id = ?"
+        ).bind(chatId, user.id).first();
+        if (!chat) return jsonResponse({ error: "Chat not found." }, 404, corsHeaders);
+
+        const chunks = JSON.parse(chat.chunks_json);
+        const hits = searchUploadedChunks(question, chunks, 5);
+        const contextBlocks = hits
+          .map((hit, index) => `[Source ${index + 1} | Page ${hit.page}]\n${String(hit.text).slice(0, 2000)}`)
+          .join("\n\n---\n\n");
+        const aiResult = await env.AI.run(model, {
+          messages: [
+            {
+              role: "system",
+              content: `Answer only from the PDF excerpts below. Cite inline as [Source 1] or [Source 2]. If the excerpts do not contain the answer, say that the retrieved passages do not mention it.\n\nPDF EXCERPTS:\n${contextBlocks || "(No matching passages found.)"}`,
+            },
+            { role: "user", content: question },
+          ],
+          temperature: 0.2,
+          max_tokens: 512,
+        });
+        const answer = typeof aiResult === "string"
+          ? aiResult
+          : String(aiResult?.response || aiResult?.result?.response || "").trim();
+        const now = new Date().toISOString();
+        const userMessageId = crypto.randomUUID();
+        const assistantMessageId = crypto.randomUUID();
+        await env.DB.batch([
+          env.DB.prepare(
+            "INSERT INTO messages (id, chat_id, role, content, citations_json, created_at) VALUES (?, ?, 'user', ?, '[]', ?)"
+          ).bind(userMessageId, chatId, question, now),
+          env.DB.prepare(
+            "INSERT INTO messages (id, chat_id, role, content, citations_json, created_at) VALUES (?, ?, 'assistant', ?, ?, ?)"
+          ).bind(assistantMessageId, chatId, answer || "The model returned an empty response.", JSON.stringify(hits), now),
+          env.DB.prepare("UPDATE chats SET updated_at = ? WHERE id = ?").bind(now, chatId),
+        ]);
+        return jsonResponse({
+          answer: answer || "The model returned an empty response.",
+          sources: hits,
+          model,
+        }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
+
+      if (url.pathname === "/account/chat-delete") {
+        const chatId = String(body?.chatId || "").trim();
+        await env.DB.prepare(
+          "DELETE FROM chats WHERE id = ? AND user_id = ?"
+        ).bind(chatId, user.id).run();
+        return jsonResponse({ ok: true }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
+    }
+
     if (url.pathname === "/upload-session") {
       if (!env.UPLOAD_SESSIONS) {
         return jsonResponse({ error: "UPLOAD_SESSIONS KV binding is not configured." }, 500, corsHeaders);
@@ -363,4 +523,115 @@ function searchUploadedChunks(query, chunks, topK) {
     .sort((a, b) => b.score - a.score)
     .slice(0, topK)
     .map(({ id, page, text, score }) => ({ chunkId: id, page, text, score }));
+}
+
+function normalizeUsername(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "")
+    .slice(0, 32);
+}
+
+function sanitizeChunks(chunks, pageCount) {
+  return Array.isArray(chunks)
+    ? chunks
+        .slice(0, 2500)
+        .map((chunk, index) => ({
+          id: String(chunk?.id || `u-${index + 1}`).slice(0, 80),
+          page: Math.max(1, Math.min(pageCount, Number(chunk?.page) || 1)),
+          text: String(chunk?.text || "").replace(/\0/g, "").slice(0, 4000),
+        }))
+        .filter((chunk) => chunk.text.trim())
+    : [];
+}
+
+function randomHex(byteLength) {
+  const bytes = crypto.getRandomValues(new Uint8Array(byteLength));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function hexToBytes(hex) {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let index = 0; index < bytes.length; index += 1) {
+    bytes[index] = parseInt(hex.slice(index * 2, index * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+function bytesToHex(bytes) {
+  return Array.from(new Uint8Array(bytes), (byte) =>
+    byte.toString(16).padStart(2, "0")
+  ).join("");
+}
+
+async function hashPassword(password, saltHex) {
+  const encoder = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      salt: hexToBytes(saltHex),
+      iterations: 100000,
+      hash: "SHA-256",
+    },
+    keyMaterial,
+    256
+  );
+  return bytesToHex(bits);
+}
+
+function constantTimeHexEqual(a, b) {
+  const left = String(a || "");
+  const right = String(b || "");
+  const maxLength = Math.max(left.length, right.length);
+  let difference = left.length ^ right.length;
+  for (let index = 0; index < maxLength; index += 1) {
+    difference |= (left.charCodeAt(index) || 0) ^ (right.charCodeAt(index) || 0);
+  }
+  return difference === 0;
+}
+
+async function createAuthSession(db, userId) {
+  const tokenBytes = crypto.getRandomValues(new Uint8Array(32));
+  const token = btoa(String.fromCharCode(...tokenBytes))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+  const tokenHash = bytesToHex(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))
+  );
+  const now = Date.now();
+  await db.prepare(
+    "INSERT INTO auth_sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)"
+  ).bind(tokenHash, userId, new Date(now).toISOString(), Math.floor(now / 1000) + 30 * 24 * 60 * 60).run();
+  return token;
+}
+
+async function getAuthUser(db, token) {
+  if (!token) return null;
+  const tokenHash = bytesToHex(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))
+  );
+  const now = Math.floor(Date.now() / 1000);
+  return await db.prepare(
+    `SELECT u.id, u.username
+     FROM auth_sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ? AND s.expires_at > ?`
+  ).bind(tokenHash, now).first();
+}
+
+async function revokeAuthSession(db, token) {
+  if (!token) return;
+  const tokenHash = bytesToHex(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))
+  );
+  await db.prepare("DELETE FROM auth_sessions WHERE token_hash = ?").bind(tokenHash).run();
 }

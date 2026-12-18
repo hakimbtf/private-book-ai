@@ -11,6 +11,11 @@ binding = "AI"
 binding = "UPLOAD_SESSIONS"
 id = "6696fcd1e2d94daeaa068d3f41b723d4"
 
+[[d1_databases]]
+binding = "DB"
+database_name = "private-pdf-chat"
+database_id = "ff1ca54c-5ef5-496a-930c-2060740d930a"
+
 [vars]
 # Restrict to your GitHub Pages origin in production
 ALLOWED_ORIGIN = "https://hakimbtf.github.io"
