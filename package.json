@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Zero-server, zero-external-LLM-API private GenAI book assistant with AES-256-GCM vault encryption and in-browser WebGPU inference.",
+  "description": "Private, encrypted book chat using Cloudflare Workers AI and optional local browser inference.",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -13,7 +13,8 @@
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
-    "@mlc-ai/web-llm": "^0.2.89"
+    "@mlc-ai/web-llm": "^0.2.89",
+    "pdfjs-dist": "^4.10.38"
   },
   "devDependencies": {
     "typescript": "^5.6.3",

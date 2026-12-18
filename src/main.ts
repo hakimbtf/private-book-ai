@@ -352,7 +352,7 @@ function renderLockScreen(root: HTMLElement): void {
         <div class="badge-row">
           <span class="pill pill--accent">AES-256-GCM Encrypted</span>
           <span class="pill">Zero Server</span>
-          <span class="pill">No External LLM API</span>
+          <span class="pill">Authorized Readers Only</span>
         </div>
 
         <h1 class="book-title">${escapeHtml(title)}</h1>
@@ -395,8 +395,8 @@ function renderLockScreen(root: HTMLElement): void {
 
         <div class="privacy-footnote">
           <strong>How your privacy & copyright are protected:</strong><br />
-          The book sits encrypted at rest and never touches OpenAI, Google, Anthropic, or any cloud AI.
-          Decryption and GenAI Q&amp;A execute exclusively inside your browser memory.
+          The book sits encrypted at rest. Cloudflare Edge AI receives only the authorized reader’s question and a few relevant passages to generate an answer; it is never sent to OpenAI, Google, or Anthropic.
+          The passphrase decrypts the book locally in your browser.
         </div>
       </section>
     </main>
@@ -558,8 +558,7 @@ function renderWorkspace(root: HTMLElement): void {
               <div class="empty-state">
                 <h2>Ask anything about <em>${escapeHtml(book.title)}</em></h2>
                 <p>
-                  Answers are retrieved strictly from the decrypted book in your browser memory.
-                  Zero text or prompts are sent to external servers or LLM APIs.
+                  Answers are grounded in the decrypted book. The matching passages and your question are sent only to the configured Cloudflare Edge AI; they are not sent to OpenAI, Google, or Anthropic.
                 </p>
                 <div class="starter-grid">
                   ${starterQuestions

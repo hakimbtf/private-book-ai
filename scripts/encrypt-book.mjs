@@ -2,6 +2,7 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
+import { pathToFileURL } from "node:url";
 import { chunkBookMarkdown, encryptPayloadNode } from "./lib/vault-builder.mjs";
 
 function parseArgs(argv) {
@@ -26,10 +27,10 @@ function printHelp() {
 Encrypt a book into a zero-server AES-256-GCM static vault.
 
 Usage:
-  npm run encrypt-book -- --input <file.md|txt|json> --passphrase <secret> [options]
+  npm run encrypt-book -- --input <file.md|txt|json|pdf> --passphrase <secret> [options]
 
 Options:
-  --input <path>         Path to book (.md, .txt, or .json) [required]
+  --input <path>         Path to book (.md, .txt, .json, or .pdf) [required]
   --passphrase <secret>  Reader access code (or set BOOK_PASSPHRASE env var)
   --title <string>       Book title (default: filename or JSON title)
   --author <string>      Author name (default: "Author")
@@ -39,6 +40,34 @@ Options:
   --chunk-words <num>    Target words per chunk (default: 220)
   --overlap-words <num>  Overlapping words between chunks (default: 40)
 `);
+}
+
+async function extractPdfText(inputPath) {
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const bytes = await readFile(inputPath);
+  const standardFontDir = path.resolve(process.cwd(), "node_modules/pdfjs-dist/standard_fonts");
+  const document = await getDocument({
+    data: new Uint8Array(bytes),
+    useSystemFonts: true,
+    standardFontDataUrl: `${pathToFileURL(standardFontDir).href}/`,
+  }).promise;
+  const pages = [];
+
+  for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
+    const page = await document.getPage(pageNumber);
+    const content = await page.getTextContent();
+    const text = content.items
+      .map((item) => (typeof item.str === "string" ? item.str : ""))
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (text) {
+      pages.push(`## Page ${pageNumber}\n\n${text}`);
+    }
+  }
+
+  await document.destroy();
+  return pages.join("\n\n");
 }
 
 async function main() {
@@ -62,7 +91,6 @@ async function main() {
   }
 
   const resolvedInput = path.resolve(process.cwd(), inputPath);
-  const raw = await readFile(resolvedInput, "utf8");
   const ext = path.extname(resolvedInput).toLowerCase();
 
   let title = args.title || path.basename(resolvedInput, ext).replace(/[-_]+/g, " ");
@@ -70,7 +98,15 @@ async function main() {
   let description = args.description || "Encrypted edition — unlock with your reader access code.";
   let chunks = [];
 
-  if (ext === ".json") {
+  if (ext === ".pdf") {
+    const pdfText = await extractPdfText(resolvedInput);
+    chunks = chunkBookMarkdown(pdfText, {
+      targetWords: Number(args["chunk-words"]) || 220,
+      overlapWords: Number(args["overlap-words"]) || 40,
+    });
+  } else {
+    const raw = await readFile(resolvedInput, "utf8");
+    if (ext === ".json") {
     const parsed = JSON.parse(raw);
     title = args.title || parsed.title || title;
     author = args.author || parsed.author || author;
@@ -88,11 +124,12 @@ async function main() {
     } else {
       throw new Error("JSON input must contain either `chunks` or `chapters` array.");
     }
-  } else {
-    chunks = chunkBookMarkdown(raw, {
-      targetWords: Number(args["chunk-words"]) || 220,
-      overlapWords: Number(args["overlap-words"]) || 40,
-    });
+    } else {
+      chunks = chunkBookMarkdown(raw, {
+        targetWords: Number(args["chunk-words"]) || 220,
+        overlapWords: Number(args["overlap-words"]) || 40,
+      });
+    }
   }
 
   if (chunks.length === 0) {

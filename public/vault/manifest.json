@@ -1,9 +1,9 @@
 {
-  "title": "The Clockwork Library",
-  "author": "Mira Thorne",
-  "description": "A short sample volume demonstrating zero-server encrypted GenAI Q&A.",
-  "chunkCount": 6,
-  "chapterCount": 3,
-  "createdAt": "2026-12-16T22:08:23.483Z",
-  "passphraseHint": "Demo access code: vespera-demo-2026"
+  "title": "Bayesian Reasoning and Machine Learning",
+  "author": "David Barber",
+  "description": "A private edition of David Barber's Bayesian Reasoning and Machine Learning.",
+  "chunkCount": 2750,
+  "chapterCount": 29,
+  "createdAt": "2026-12-18T11:36:42.120Z",
+  "passphraseHint": "Use the local .vault-passphrase file to unlock this edition."
 }

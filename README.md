@@ -16,7 +16,7 @@ Integrate private, book-grounded GenAI into any website **for \$0/month**, **wit
 
 ---
 
-## Step 1: Encrypt Your Own Book
+## Step 1: Encrypt Your Own Book or PDF
 
 Replace the sample vault (`The Clockwork Library`) with your `.md`, `.txt`, or `.json` book:
 
@@ -27,6 +27,16 @@ npm run encrypt-book -- \
   --title "Your Book Title" \
   --author "Your Name" \
   --description "Short non-sensitive teaser shown on the lock screen."
+```
+
+PDF files are supported too:
+
+```bash
+npm run encrypt-book -- \
+  --input "path/to/your-book.pdf" \
+  --passphrase "your-secret-encryption-passphrase" \
+  --title "Your Book Title" \
+  --author "Your Name"
 ```
 
 > **Important:** Keep your raw unencrypted book file out of your public GitHub repo (commit only `public/vault/book.enc.json` and `public/vault/manifest.json`).

@@ -270,7 +270,7 @@ export function buildExtractiveAnswer(query: string, hits: SearchHit[]): string 
 
   lines.push(
     "",
-    "_Load a local WebGPU model in the top bar for conversational synthesis — still 100% inside your browser with zero external APIs._"
+    "_Load a local model in the top bar for private browser-only conversational synthesis; the default Cloudflare mode sends matching passages to your configured Worker._"
   );
 
   return lines.join("\n");
