@@ -25,6 +25,64 @@ export default {
     const url = new URL(request.url);
     const model = env.AI_MODEL || "@cf/meta/llama-3.2-3b-instruct";
 
+    if (request.method === "POST" && url.pathname === "/account/chat-pdf-upload") {
+      if (!env.DB || !env.PDF_STORE) {
+        return jsonResponse({ error: "PDF storage is not configured." }, 500, corsHeaders);
+      }
+      const chatId = url.searchParams.get("chatId") || "";
+      const token = bearerToken(request);
+      const user = await getAuthUser(env.DB, token);
+      if (!user) return jsonResponse({ error: "Please log in again." }, 401, corsHeaders);
+      const chat = await env.DB.prepare(
+        "SELECT id FROM chats WHERE id = ? AND user_id = ?"
+      ).bind(chatId, user.id).first();
+      if (!chat) return jsonResponse({ error: "Chat not found." }, 404, corsHeaders);
+
+      const bytes = await request.arrayBuffer();
+      if (!bytes.byteLength || bytes.byteLength > 50 * 1024 * 1024) {
+        return jsonResponse({ error: "PDF is missing or exceeds 50 MB." }, 400, corsHeaders);
+      }
+      const pdfKey = `users/${user.id}/chats/${chatId}/book.pdf`;
+      await env.PDF_STORE.put(pdfKey, bytes, {
+        httpMetadata: { contentType: "application/pdf" },
+        customMetadata: { chatId, userId: user.id },
+      });
+      await env.DB.prepare(
+        "UPDATE chats SET pdf_key = ?, updated_at = ? WHERE id = ?"
+      ).bind(pdfKey, new Date().toISOString(), chatId).run();
+      return jsonResponse({ ok: true, pdfKey }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+    }
+
+    if (request.method === "POST" && url.pathname === "/account/chat-pdf") {
+      if (!env.DB || !env.PDF_STORE) {
+        return jsonResponse({ error: "PDF storage is not configured." }, 500, corsHeaders);
+      }
+      let pdfBody;
+      try {
+        pdfBody = await request.json();
+      } catch {
+        return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders);
+      }
+      const token = String(pdfBody?.token || "");
+      const user = await getAuthUser(env.DB, token);
+      if (!user) return jsonResponse({ error: "Please log in again." }, 401, corsHeaders);
+      const chat = await env.DB.prepare(
+        "SELECT pdf_key FROM chats WHERE id = ? AND user_id = ?"
+      ).bind(String(pdfBody?.chatId || ""), user.id).first();
+      if (!chat?.pdf_key) return jsonResponse({ error: "PDF not found." }, 404, corsHeaders);
+      const object = await env.PDF_STORE.get(chat.pdf_key);
+      if (!object) return jsonResponse({ error: "PDF not found." }, 404, corsHeaders);
+      return new Response(object.body, {
+        status: 200,
+        headers: {
+          ...corsHeaders,
+          "Content-Type": "application/pdf",
+          "Cache-Control": "private, no-store",
+          "Content-Disposition": "inline",
+        },
+      });
+    }
+
     if (request.method === "GET" && url.pathname === "/health") {
       return jsonResponse(
         {
@@ -220,7 +278,7 @@ export default {
       if (url.pathname === "/account/chat-load") {
         const chatId = String(body?.chatId || "").trim();
         const chat = await env.DB.prepare(
-          "SELECT id, title, page_count, chunks_json, created_at, updated_at FROM chats WHERE id = ? AND user_id = ?"
+          "SELECT id, title, page_count, chunks_json, pdf_key, created_at, updated_at FROM chats WHERE id = ? AND user_id = ?"
         ).bind(chatId, user.id).first();
         if (!chat) return jsonResponse({ error: "Chat not found." }, 404, corsHeaders);
         const messageResult = await env.DB.prepare(
@@ -239,6 +297,7 @@ export default {
             title: chat.title,
             pageCount: chat.page_count,
             chunks: JSON.parse(chat.chunks_json),
+            hasPdf: Boolean(chat.pdf_key),
           },
           messages,
         }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
@@ -294,6 +353,12 @@ export default {
 
       if (url.pathname === "/account/chat-delete") {
         const chatId = String(body?.chatId || "").trim();
+        const chat = await env.DB.prepare(
+          "SELECT pdf_key FROM chats WHERE id = ? AND user_id = ?"
+        ).bind(chatId, user.id).first();
+        if (chat?.pdf_key && env.PDF_STORE) {
+          await env.PDF_STORE.delete(chat.pdf_key);
+        }
         await env.DB.prepare(
           "DELETE FROM chats WHERE id = ? AND user_id = ?"
         ).bind(chatId, user.id).run();
@@ -585,6 +650,12 @@ function isBearerAuthorized(request, readerTokens) {
     .map((token) => token.trim())
     .filter(Boolean);
   return validTokens.length > 0 && constantTimeIncludes(validTokens, submittedToken);
+}
+
+function bearerToken(request) {
+  const authorization = request.headers.get("Authorization") || "";
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : "";
 }
 
 function tokenize(text) {

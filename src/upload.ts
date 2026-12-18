@@ -244,6 +244,21 @@ async function uploadPdf() {
     });
     if (!result.ok) throw new Error(result.data.error || "Could not create chat.");
     chatId = result.data.chatId;
+    const pdfUpload = await fetch(
+      `${uploadWorkerUrl.replace(/\/$/, "")}/account/chat-pdf-upload?chatId=${encodeURIComponent(chatId)}`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accountToken}`,
+          "Content-Type": "application/pdf",
+        },
+        body: pdfBytes,
+      }
+    );
+    if (!pdfUpload.ok) {
+      const errorBody = await pdfUpload.json().catch(() => ({}));
+      throw new Error(errorBody.error || "Could not store the PDF.");
+    }
     renderWorkspace(result.data.title, []);
   } catch (error) {
     status.textContent = `Error: ${error instanceof Error ? error.message : "Upload failed."}`;
@@ -259,7 +274,21 @@ async function openChat(id: string) {
   }
   chatId = id;
   fileName = result.data.chat.title;
-  pdfUrl = "";
+  if (result.data.chat.hasPdf) {
+    const pdfResult = await fetch(`${uploadWorkerUrl.replace(/\/$/, "")}/account/chat-pdf`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: accountToken, chatId: id }),
+    });
+    if (pdfResult.ok) {
+      if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+      pdfUrl = URL.createObjectURL(await pdfResult.blob());
+    } else {
+      pdfUrl = "";
+    }
+  } else {
+    pdfUrl = "";
+  }
   renderWorkspace(result.data.chat.title, result.data.messages as StoredMessage[]);
 }
 
@@ -379,7 +408,12 @@ async function askQuestion(event: SubmitEvent) {
 function openCitationPage(page: string) {
   if (!pdfUrl) return;
   const frame = document.getElementById("pdf-frame") as HTMLIFrameElement | null;
-  if (frame) frame.src = `${pdfUrl}#page=${page}&view=FitH`;
+  if (!frame) return;
+  const exactPageUrl = `${pdfUrl}#page=${encodeURIComponent(page)}&view=FitH&toolbar=1&navpanes=0`;
+  frame.src = "about:blank";
+  requestAnimationFrame(() => {
+    frame.src = exactPageUrl;
+  });
 }
 
 async function start() {

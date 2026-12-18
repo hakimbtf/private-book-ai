@@ -16,6 +16,10 @@ binding = "DB"
 database_name = "private-pdf-chat"
 database_id = "ff1ca54c-5ef5-496a-930c-2060740d930a"
 
+[[r2_buckets]]
+binding = "PDF_STORE"
+bucket_name = "private-pdf-store"
+
 [vars]
 # Restrict to your GitHub Pages origin in production
 ALLOWED_ORIGIN = "https://hakimbtf.github.io"
