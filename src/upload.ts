@@ -39,6 +39,8 @@ let chatId = "";
 let pdfUrl = "";
 let fileName = "";
 const pdfUrlCache = new Map<string, string>();
+let currentPdfDocument: any = null;
+let pdfPageNumber = 1;
 
 function escapeHtml(raw: string): string {
   return raw
@@ -349,7 +351,7 @@ function renderWorkspace(title: string, messages: StoredMessage[], loadingPdf = 
           ${loadingPdf
             ? `<div class="reopen-pdf" role="status" aria-live="polite">Loading the original PDF from Cloudflare...</div>`
             : pdfUrl
-            ? `<iframe id="pdf-frame" class="pdf-frame" src="${pdfUrl}#page=1&view=FitH&toolbar=0&navpanes=0" title="Original PDF"></iframe>`
+            ? pdfViewerMarkup()
             : `<div class="reopen-pdf">The original PDF was not stored. Upload it again to view it while chatting.</div>`}
         </aside>
       </div>
@@ -363,6 +365,7 @@ function renderWorkspace(title: string, messages: StoredMessage[], loadingPdf = 
   document.querySelectorAll<HTMLButtonElement>("[data-page]").forEach((button) => {
     button.addEventListener("click", () => openCitationPage(button.dataset.page || "1"));
   });
+  if (pdfUrl) void attachPdfToWorkspace();
 }
 
 function attachPdfToWorkspace(success = true) {
@@ -370,12 +373,103 @@ function attachPdfToWorkspace(success = true) {
   if (!pane) return;
   pane.addEventListener("contextmenu", (event) => event.preventDefault());
   if (success && pdfUrl) {
-    pane.innerHTML =
-      `<iframe id="pdf-frame" class="pdf-frame" src="${pdfUrl}#page=1&view=FitH&toolbar=0&navpanes=0" title="Original PDF"></iframe>`;
+    pane.innerHTML = pdfViewerMarkup();
+    void loadPdfDocument(pdfUrl);
   } else {
     pane.innerHTML =
       `<div class="reopen-pdf">The original PDF could not be loaded. Try reopening this chat.</div>`;
   }
+}
+
+function pdfViewerMarkup(): string {
+  return `
+    <div class="pdf-viewer">
+      <div class="pdf-viewer-toolbar">
+        <button id="pdf-prev-btn" class="btn btn-secondary btn-sm" type="button" disabled>Previous</button>
+        <span id="pdf-page-status" aria-live="polite">Loading PDF...</span>
+        <button id="pdf-next-btn" class="btn btn-secondary btn-sm" type="button" disabled>Next</button>
+      </div>
+      <div class="pdf-canvas-scroll">
+        <canvas id="pdf-canvas" class="pdf-canvas"></canvas>
+      </div>
+    </div>
+  `;
+}
+
+async function loadPdfDocument(url: string) {
+  try {
+    if (currentPdfDocument) {
+      await currentPdfDocument.destroy();
+      currentPdfDocument = null;
+    }
+    const blob = await fetch(url).then((response) => {
+      if (!response.ok) throw new Error(`PDF load failed (${response.status}).`);
+      return response.blob();
+    });
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    currentPdfDocument = await getDocument({
+      data: bytes,
+      useSystemFonts: true,
+    }).promise;
+    pdfPageNumber = 1;
+    bindPdfViewerControls();
+    await renderPdfPage(pdfPageNumber);
+  } catch (error) {
+    const status = document.getElementById("pdf-page-status");
+    if (status) {
+      status.textContent = error instanceof Error ? error.message : "Could not load PDF.";
+    }
+  }
+}
+
+function bindPdfViewerControls() {
+  document.getElementById("pdf-prev-btn")?.addEventListener("click", () => {
+    void showPdfPage(pdfPageNumber - 1);
+  });
+  document.getElementById("pdf-next-btn")?.addEventListener("click", () => {
+    void showPdfPage(pdfPageNumber + 1);
+  });
+}
+
+async function showPdfPage(pageNumber: number) {
+  if (!currentPdfDocument) {
+    if (pdfUrl) await loadPdfDocument(pdfUrl);
+  }
+  if (!currentPdfDocument) return;
+  const boundedPage = Math.max(
+    1,
+    Math.min(pageNumber, currentPdfDocument.numPages)
+  );
+  await renderPdfPage(boundedPage);
+}
+
+async function renderPdfPage(pageNumber: number) {
+  if (!currentPdfDocument) return;
+  const canvas = document.getElementById("pdf-canvas") as HTMLCanvasElement | null;
+  const status = document.getElementById("pdf-page-status");
+  if (!canvas) return;
+
+  pdfPageNumber = pageNumber;
+  const page = await currentPdfDocument.getPage(pageNumber);
+  const viewport = page.getViewport({ scale: 1.25 });
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.floor(viewport.width * pixelRatio);
+  canvas.height = Math.floor(viewport.height * pixelRatio);
+  canvas.style.width = `${viewport.width}px`;
+  canvas.style.height = `${viewport.height}px`;
+
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  await page.render({ canvasContext: context, viewport }).promise;
+
+  if (status) {
+    status.textContent = `Page ${pageNumber} of ${currentPdfDocument.numPages}`;
+  }
+  const prevButton = document.getElementById("pdf-prev-btn") as HTMLButtonElement | null;
+  const nextButton = document.getElementById("pdf-next-btn") as HTMLButtonElement | null;
+  if (prevButton) prevButton.disabled = pageNumber <= 1;
+  if (nextButton) nextButton.disabled = pageNumber >= currentPdfDocument.numPages;
 }
 
 function renderStoredMessage(message: StoredMessage): string {
@@ -444,13 +538,7 @@ async function askQuestion(event: SubmitEvent) {
 
 function openCitationPage(page: string) {
   if (!pdfUrl) return;
-  const frame = document.getElementById("pdf-frame") as HTMLIFrameElement | null;
-  if (!frame) return;
-  const exactPageUrl = `${pdfUrl}#page=${encodeURIComponent(page)}&view=FitH&toolbar=0&navpanes=0`;
-  frame.src = "about:blank";
-  requestAnimationFrame(() => {
-    frame.src = exactPageUrl;
-  });
+  void showPdfPage(Number(page));
 }
 
 async function start() {

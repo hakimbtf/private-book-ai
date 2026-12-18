@@ -222,6 +222,44 @@ body {
   height: 100%;
   border: 0;
   background: white;
+}
+
+.pdf-viewer {
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  background: #52585f;
+}
+
+.pdf-viewer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.pdf-canvas-scroll {
+  min-height: 0;
+  overflow: auto;
+  padding: 18px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  background: #52585f;
+}
+
+.pdf-canvas {
+  display: block;
+  max-width: none;
+  background: white;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
   user-select: none;
 }
 
