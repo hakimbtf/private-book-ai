@@ -546,18 +546,6 @@ function renderWorkspace(root: HTMLElement): void {
             ${state.index?.hasSemanticIndex ? "Neural Search Ready" : "+ Neural Search"}
           </button>
 
-          ${
-            state.pdfUrl
-              ? `<button id="toggle-pdf-btn" class="btn ${state.showPdfViewer ? "btn-primary" : "btn-secondary"} btn-sm">
-                  ${state.showPdfViewer ? "Back to Search" : "View Original PDF"}
-                </button>`
-              : ""
-          }
-
-          <button id="toggle-sources-btn" class="btn btn-secondary btn-sm">
-            ${state.showSourcesMobile ? "Back to Chat" : `Sources (${book.chunks.length})`}
-          </button>
-
           <button id="lock-btn" class="btn btn-secondary btn-sm" title="Wipe book from memory">
             Lock
           </button>
@@ -668,7 +656,6 @@ function renderWorkspace(root: HTMLElement): void {
               ? `
           <div class="source-header">
             <h3>Original PDF</h3>
-            <button id="close-pdf-btn" class="btn btn-secondary btn-sm">Back to Search</button>
           </div>
           <iframe class="pdf-viewer" src="${state.pdfUrl}#page=${state.pdfPageNumber}&view=FitH&toolbar=0&navpanes=0" title="Original PDF document, page ${state.pdfPageNumber}"></iframe>
           `
@@ -728,20 +715,6 @@ function renderWorkspace(root: HTMLElement): void {
   document.getElementById("neural-search-btn")?.addEventListener("click", () => {
     void handleEnableNeuralSearch();
   });
-  document.getElementById("toggle-sources-btn")?.addEventListener("click", () => {
-    state.showSourcesMobile = !state.showSourcesMobile;
-    render();
-  });
-  document.getElementById("toggle-pdf-btn")?.addEventListener("click", () => {
-    state.showPdfViewer = !state.showPdfViewer;
-    state.showSourcesMobile = state.showPdfViewer;
-    render();
-  });
-  document.getElementById("close-pdf-btn")?.addEventListener("click", () => {
-    state.showPdfViewer = false;
-    state.showSourcesMobile = false;
-    render();
-  });
 
   const remoteModelSelect = document.getElementById("remote-model-select") as HTMLSelectElement | null;
   remoteModelSelect?.addEventListener("change", () => {
@@ -780,11 +753,9 @@ function renderWorkspace(root: HTMLElement): void {
       if (!chunkId) return;
       state.activeChunkIds = [chunkId];
       state.focusedChapterFilter = "all";
-      state.showSourcesMobile = true;
       state.showPdfViewer = Boolean(state.pdfUrl);
       state.pdfPageNumber = Number(btn.dataset.page || "1");
       render();
-      document.getElementById(`chunk-${chunkId}`)?.scrollIntoView({ behavior: "smooth" });
     });
   });
 

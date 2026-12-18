@@ -290,7 +290,7 @@ body {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1.25fr 0.9fr;
+  grid-template-columns: 1fr 1fr;
 }
 
 .pdf-viewer {
@@ -303,19 +303,7 @@ body {
 }
 
 .workspace--embed .main-grid {
-  grid-template-columns: 1fr;
-}
-
-.workspace--embed .source-pane {
-  display: none;
-}
-
-.workspace--embed.show-sources .chat-pane {
-  display: none;
-}
-
-.workspace--embed.show-sources .source-pane {
-  display: flex;
+  grid-template-columns: 1fr 1fr;
 }
 
 .chat-pane {
@@ -506,14 +494,10 @@ body {
 @media (max-width: 860px) {
   .main-grid {
     grid-template-columns: 1fr;
+    grid-template-rows: 1fr 45vh;
   }
-  .source-pane {
-    display: none;
-  }
-  .workspace.show-sources .chat-pane {
-    display: none;
-  }
-  .workspace.show-sources .source-pane {
-    display: flex;
+  .chat-pane {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
   }
 }
