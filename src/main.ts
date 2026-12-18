@@ -580,9 +580,7 @@ function renderWorkspace(root: HTMLElement): void {
       }
 
       <div class="main-grid">
-        <section class="chat-pane" aria-label="Private Book Q&A" ${
-          state.showPdfViewer ? 'style="display:none"' : ""
-        }>
+        <section class="chat-pane" aria-label="Private Book Q&A">
           <div id="messages-container" class="messages">
             ${
               state.messages.length === 0
