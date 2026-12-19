@@ -840,8 +840,12 @@ async function renderPdfPage(pageNumber: number): Promise<void> {
     const viewport = page.getViewport({ scale: Math.max(0.25, scale) });
     const context = canvas.getContext("2d");
     if (!context) return;
-    canvas.width = Math.floor(viewport.width);
-    canvas.height = Math.floor(viewport.height);
+    const outputScale = Math.max(1.5, Math.min(3, window.devicePixelRatio || 1));
+    canvas.width = Math.floor(viewport.width * outputScale);
+    canvas.height = Math.floor(viewport.height * outputScale);
+    canvas.style.width = `${Math.floor(viewport.width)}px`;
+    canvas.style.height = `${Math.floor(viewport.height)}px`;
+    context.setTransform(outputScale, 0, 0, outputScale, 0, 0);
     await page.render({ canvasContext: context, viewport }).promise;
     const label = document.getElementById("pdf-page-label");
     if (label) label.textContent = `Page ${safePage} / ${state.pdfPageCount}`;

@@ -177,6 +177,7 @@ export default {
         typeof aiResult === "string"
           ? aiResult
           : String(aiResult?.response || aiResult?.result?.response || "").trim();
+      const cleanedAnswer = cleanAnswer(answer);
       const now = Math.floor(Date.now() / 1000);
       const responseBody = {
         id: `chatcmpl-${crypto.randomUUID()}`,
@@ -322,16 +323,17 @@ export default {
           messages: [
             {
               role: "system",
-              content: `Answer only from the PDF excerpts below. Cite inline as [Source 1] or [Source 2]. If the excerpts do not contain the answer, say that the retrieved passages do not mention it.\n\nPDF EXCERPTS:\n${contextBlocks || "(No matching passages found.)"}`,
+              content: `Answer only from the PDF excerpts. Give one direct answer in 1-3 short paragraphs, maximum 180 words. Do not repeat a sentence or restate the same point. Cite supporting details as [Source 1] or [Source 2]. If a passage is irrelevant, ignore it. If the excerpts do not answer the question, say exactly: "The retrieved passages do not mention that."\n\nPDF EXCERPTS:\n${contextBlocks || "(No matching passages found.)"}`,
             },
             { role: "user", content: question },
           ],
           temperature: 0.2,
-          max_tokens: 512,
+          max_tokens: 256,
         });
         const answer = typeof aiResult === "string"
           ? aiResult
           : String(aiResult?.response || aiResult?.result?.response || "").trim();
+        const cleanedAnswer = cleanAnswer(answer);
         const now = new Date().toISOString();
         const userMessageId = crypto.randomUUID();
         const assistantMessageId = crypto.randomUUID();
@@ -341,11 +343,11 @@ export default {
           ).bind(userMessageId, chatId, question, now),
           env.DB.prepare(
             "INSERT INTO messages (id, chat_id, role, content, citations_json, created_at) VALUES (?, ?, 'assistant', ?, ?, ?)"
-          ).bind(assistantMessageId, chatId, answer || "The model returned an empty response.", JSON.stringify(hits), now),
+          ).bind(assistantMessageId, chatId, cleanedAnswer || "The model returned an empty response.", JSON.stringify(hits), now),
           env.DB.prepare("UPDATE chats SET updated_at = ? WHERE id = ?").bind(now, chatId),
         ]);
         return jsonResponse({
-          answer: answer || "The model returned an empty response.",
+          answer: cleanedAnswer || "The model returned an empty response.",
           sources: hits,
           model,
         }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
@@ -435,8 +437,9 @@ export default {
         `You are a private reading assistant for the uploaded PDF "${session.title}".`,
         `Strict rules:`,
         `1. Answer ONLY using the provided PDF excerpts below.`,
-        `2. Cite supporting sources inline like [Source 1] or [Source 2].`,
-        `3. If the excerpts do not contain enough information, say: "The retrieved passages do not mention that."`,
+        `2. Give 1-3 short paragraphs, maximum 180 words. Never repeat a sentence or restate the same point.`,
+        `3. Cite supporting sources inline like [Source 1] or [Source 2].`,
+        `4. If the excerpts do not contain enough information, say exactly: "The retrieved passages do not mention that."`,
         ``,
         `PDF EXCERPTS:`,
         contextBlocks || "(No matching passages found.)",
@@ -448,17 +451,18 @@ export default {
           { role: "user", content: question },
         ],
         temperature: 0.2,
-        max_tokens: 512,
+        max_tokens: 256,
       });
 
       const answer =
         typeof aiResult === "string"
           ? aiResult
           : String(aiResult?.response || aiResult?.result?.response || "").trim();
+      const cleanedAnswer = cleanAnswer(answer);
 
       return jsonResponse(
         {
-          answer: answer || "The model returned an empty response.",
+          answer: cleanedAnswer || "The model returned an empty response.",
           sources: hits,
           model,
         },
@@ -559,9 +563,9 @@ export default {
         `You are a private reading assistant for the book "${bookTitle}" by ${bookAuthor}.`,
         `Strict rules:`,
         `1. Answer ONLY using the provided book excerpts below. Do not use outside knowledge or invent facts.`,
-        `2. Cite supporting sources inline like [Source 1] or [Source 2].`,
-        `3. If the excerpts do not contain enough information to answer, explicitly say: "The retrieved passages from the book do not mention that."`,
-        `4. Keep answers clear, concise, and faithful to the text.`,
+        `2. Give 1-3 short paragraphs, maximum 180 words. Never repeat a sentence or restate the same point.`,
+        `3. Cite supporting sources inline like [Source 1] or [Source 2].`,
+        `4. If the excerpts do not contain enough information to answer, say exactly: "The retrieved passages from the book do not mention that."`,
         ``,
         `BOOK EXCERPTS:`,
         contextBlocks || "(No matching passages found.)",
@@ -585,18 +589,19 @@ export default {
       const aiResult = await env.AI.run(activeModel, {
         messages,
         temperature: 0.2,
-        max_tokens: 512,
+        max_tokens: 256,
       });
 
       const answer =
         typeof aiResult === "string"
           ? aiResult
           : String(aiResult?.response || aiResult?.result?.response || "").trim();
+      const cleanedAnswer = cleanAnswer(answer);
 
       return jsonResponse(
         {
           answer:
-            answer ||
+            cleanedAnswer ||
             "The model returned an empty response. Please try rephrasing your question.",
           model: activeModel,
         },
@@ -638,6 +643,37 @@ function constantTimeIncludes(list, target) {
     }
   }
   return matched;
+}
+
+function cleanAnswer(rawAnswer) {
+  let text = String(rawAnswer || "").replace(/\r/g, "").trim();
+  if (!text) return "";
+
+  text = text
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .trim();
+
+  const seen = new Set();
+  const kept = [];
+  const sentences = text
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+
+  for (const sentence of sentences) {
+    const normalized = sentence.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    kept.push(sentence);
+    if (kept.length >= 8) break;
+  }
+
+  text = kept.join(" ");
+  if (!text) return "";
+  if (text.length > 900) text = `${text.slice(0, 897).trimEnd()}...`;
+  return text;
 }
 
 function isBearerAuthorized(request, readerTokens) {
