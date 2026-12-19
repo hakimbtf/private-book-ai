@@ -179,8 +179,7 @@ async function renderHome(status = "") {
       <div class="home-grid">
         <section class="upload-card home-upload">
           <h1>Upload a PDF</h1>
-          <p>PDFs and saved chats are encrypted in this browser before storage. Your account password unlocks them on other devices. Cloudflare receives the password during login and can derive this storage key. Older chats are upgraded when opened.</p>
-          <p class="hint">When you ask Llama a question, Cloudflare receives the question and relevant PDF excerpts to generate an answer.</p>
+          <p class="hint">Your PDFs and chats sync across devices. Questions and relevant PDF passages are sent to Cloudflare to generate answers.</p>
           <input id="pdf-input" class="file-input" type="file" accept="application/pdf" />
           <button id="upload-btn" class="btn btn-primary" type="button">Upload &amp; Chat</button>
           <div id="upload-status" class="status ${status.startsWith("Error") ? "error" : ""}">${escapeHtml(status)}</div>
