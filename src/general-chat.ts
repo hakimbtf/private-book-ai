@@ -31,6 +31,15 @@ async function renderHome(){
  document.getElementById("logout-btn")?.addEventListener("click",logout);
  document.getElementById("new-chat-btn")?.addEventListener("click",createChat);
  document.getElementById("chat-form")?.addEventListener("submit",sendMessage);
+ const questionInput=document.getElementById("question") as HTMLTextAreaElement|null;
+ questionInput?.addEventListener("keydown",(event)=>{
+   if(event.key==="Enter"&&!event.shiftKey){
+     event.preventDefault();
+     document.getElementById("chat-form")?.dispatchEvent(
+       new SubmitEvent("submit",{bubbles:true,cancelable:true})
+     );
+   }
+ });
  await loadChatList();
 }
 
