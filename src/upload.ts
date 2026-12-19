@@ -179,7 +179,7 @@ async function renderHome(status = "") {
       <div class="home-grid">
         <section class="upload-card home-upload">
           <h1>Upload a PDF</h1>
-          <p>PDFs and saved chats are encrypted in this browser before storage. Your account password unlocks them on other devices. Cloudflare receives the password during login and can derive this storage key. Older chats are upgraded when opened; Cloudflare may retain prior unencrypted D1 history for up to 7 days on Free or 30 days on Paid.</p>
+          <p>PDFs and saved chats are encrypted in this browser before storage. Your account password unlocks them on other devices. Cloudflare receives the password during login and can derive this storage key. Older chats are upgraded when opened.</p>
           <p class="hint">When you ask Llama a question, Cloudflare receives the question and relevant PDF excerpts to generate an answer.</p>
           <input id="pdf-input" class="file-input" type="file" accept="application/pdf" />
           <button id="upload-btn" class="btn btn-primary" type="button">Upload &amp; Chat</button>
