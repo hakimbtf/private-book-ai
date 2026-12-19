@@ -7,7 +7,7 @@ models:
     provider: openai
     model: "@cf/meta/llama-3.1-8b-instruct-fast"
     apiBase: https://private-book-edge-auth.hakimbtf.workers.dev/v1
-    apiKey: "replace-with-your-reader-bearer-token"
+    apiKey: "${oc.env:CLOUDFLARE_READER_TOKEN}"
     roles:
       - chat
       - edit
