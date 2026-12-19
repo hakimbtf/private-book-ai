@@ -3,9 +3,9 @@ version: 1.0.0
 schema: v1
 
 models:
-  - name: Cloudflare Llama 3.2 3B
+  - name: Cloudflare Gemma 4 26B
     provider: openai
-    model: "@cf/meta/llama-3.2-3b-instruct"
+    model: "@cf/google/gemma-4-26b-a4b-it"
     apiBase: https://private-book-edge-auth.hakimbtf.workers.dev/v1
     apiKey: "replace-with-your-reader-bearer-token"
     roles:

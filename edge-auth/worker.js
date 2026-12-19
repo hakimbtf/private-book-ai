@@ -101,8 +101,7 @@ export default {
         return jsonResponse({ error: { message: "Invalid bearer token.", type: "auth_error" } }, 401, corsHeaders);
       }
       const models = [
-        "@cf/meta/llama-3.2-1b-instruct",
-        "@cf/meta/llama-3.2-3b-instruct",
+        "@cf/google/gemma-4-26b-a4b-it",
         "@cf/meta/llama-3.1-8b-instruct-fast",
       ];
       return jsonResponse(
@@ -141,8 +140,7 @@ export default {
       }
 
       const allowedModels = new Set([
-        "@cf/meta/llama-3.2-1b-instruct",
-        "@cf/meta/llama-3.2-3b-instruct",
+        "@cf/google/gemma-4-26b-a4b-it",
         "@cf/meta/llama-3.1-8b-instruct-fast",
       ]);
       const requestedModel = String(body?.model || model).trim();
@@ -255,6 +253,100 @@ export default {
       if (!env.DB) return jsonResponse({ error: "Account database is not configured." }, 500, corsHeaders);
       const user = await getAuthUser(env.DB, String(body?.token || ""));
       if (!user) return jsonResponse({ error: "Please log in again." }, 401, corsHeaders);
+
+      if (url.pathname === "/account/general-chats") {
+        const result = await env.DB.prepare(
+          "SELECT id, title, created_at, updated_at FROM general_chats WHERE user_id = ? ORDER BY updated_at DESC"
+        ).bind(user.id).all();
+        return jsonResponse({ chats: result.results || [] }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
+
+      if (url.pathname === "/account/general-chat-create") {
+        const chatId = crypto.randomUUID();
+        const now = new Date().toISOString();
+        const title = String(body?.title || "New chat").slice(0, 120);
+        await env.DB.prepare(
+          "INSERT INTO general_chats (id, user_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)"
+        ).bind(chatId, user.id, title, now, now).run();
+        return jsonResponse({ chatId, title }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
+
+      if (url.pathname === "/account/general-chat-load") {
+        const chatId = String(body?.chatId || "").trim();
+        const chat = await env.DB.prepare(
+          "SELECT id, title, created_at, updated_at FROM general_chats WHERE id = ? AND user_id = ?"
+        ).bind(chatId, user.id).first();
+        if (!chat) return jsonResponse({ error: "Chat not found." }, 404, corsHeaders);
+        const messagesResult = await env.DB.prepare(
+          "SELECT id, role, content, created_at FROM general_messages WHERE chat_id = ? ORDER BY created_at ASC"
+        ).bind(chatId).all();
+        return jsonResponse({
+          chat,
+          messages: (messagesResult.results || []).map((message) => ({
+            id: message.id,
+            role: message.role,
+            content: message.content,
+            timestamp: message.created_at,
+          })),
+        }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
+
+      if (url.pathname === "/account/general-chat-send") {
+        if (!env.AI) return jsonResponse({ error: "Workers AI is not configured." }, 500, corsHeaders);
+        const chatId = String(body?.chatId || "").trim();
+        const question = String(body?.question || "").trim().slice(0, 8000);
+        if (!question) return jsonResponse({ error: "Question is required." }, 400, corsHeaders);
+        const chat = await env.DB.prepare(
+          "SELECT id, title FROM general_chats WHERE id = ? AND user_id = ?"
+        ).bind(chatId, user.id).first();
+        if (!chat) return jsonResponse({ error: "Chat not found." }, 404, corsHeaders);
+
+        const historyResult = await env.DB.prepare(
+          "SELECT role, content FROM general_messages WHERE chat_id = ? ORDER BY created_at DESC LIMIT 20"
+        ).bind(chatId).all();
+        const history = (historyResult.results || []).reverse();
+        const messages = [
+          { role: "system", content: "You are a capable private coding and research assistant. Be accurate, concise, and helpful." },
+          ...history.map((message) => ({
+            role: message.role,
+            content: String(message.content).slice(0, 8000),
+          })),
+          { role: "user", content: question },
+        ];
+        const aiResult = await env.AI.run(model, {
+          messages,
+          temperature: 0.2,
+          max_tokens: 2048,
+        });
+        const answer =
+          typeof aiResult === "string"
+            ? aiResult
+            : String(aiResult?.response || aiResult?.result?.response || "").trim();
+        const now = new Date().toISOString();
+        await env.DB.batch([
+          env.DB.prepare(
+            "INSERT INTO general_messages (id, chat_id, role, content, created_at) VALUES (?, ?, 'user', ?, ?)"
+          ).bind(crypto.randomUUID(), chatId, question, now),
+          env.DB.prepare(
+            "INSERT INTO general_messages (id, chat_id, role, content, created_at) VALUES (?, ?, 'assistant', ?, ?)"
+          ).bind(crypto.randomUUID(), chatId, answer || "The model returned an empty response.", now),
+          env.DB.prepare(
+            "UPDATE general_chats SET title = ?, updated_at = ? WHERE id = ?"
+          ).bind(history.length === 0 ? question.slice(0, 60) : chat.title, now, chatId),
+        ]);
+        return jsonResponse({
+          answer: answer || "The model returned an empty response.",
+          model,
+        }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
+
+      if (url.pathname === "/account/general-chat-delete") {
+        const chatId = String(body?.chatId || "").trim();
+        await env.DB.prepare(
+          "DELETE FROM general_chats WHERE id = ? AND user_id = ?"
+        ).bind(chatId, user.id).run();
+        return jsonResponse({ ok: true }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
 
       if (url.pathname === "/account/chats") {
         const result = await env.DB.prepare(

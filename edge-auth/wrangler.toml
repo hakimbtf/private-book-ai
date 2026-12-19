@@ -26,7 +26,7 @@ ALLOWED_ORIGIN = "https://hakimbtf.github.io"
 # Full URL to your encrypted vault on GitHub Pages:
 VAULT_ORIGIN_URL = "https://hakimbtf.github.io/private-book-ai/vault/book.enc.json"
 # Best allowed general-purpose free-tier model on Cloudflare Workers AI:
-AI_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast"
+AI_MODEL = "@cf/google/gemma-4-26b-a4b-it"
 
 # Set secrets via CLI before deploying (`cd edge-auth`):
 #   npx wrangler secret put READER_TOKENS

@@ -34,6 +34,7 @@ export default defineConfig({
       input: {
         main: "index.html",
         upload: "upload.html",
+        chat: "chat.html",
       },
     },
   },
