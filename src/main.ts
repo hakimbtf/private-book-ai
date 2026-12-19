@@ -8,6 +8,14 @@ import {
 } from "./lib/ai-engine.ts";
 import { base64ToBytes, decryptBookVault } from "./lib/crypto.ts";
 import {
+  getDocument,
+  GlobalWorkerOptions,
+  type PDFDocumentProxy,
+} from "pdfjs-dist/legacy/build/pdf.mjs";
+import pdfWorkerUrl from "pdfjs-dist/legacy/build/pdf.worker.mjs?url";
+
+GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+import {
   buildExtractiveAnswer,
   hitsToCitations,
   LocalBookIndex,
@@ -47,6 +55,8 @@ interface AppState {
   pdfUrl: string | null;
   showPdfViewer: boolean;
   pdfPageNumber: number;
+  pdfDocument: PDFDocumentProxy | null;
+  pdfPageCount: number;
 }
 
 const aiEngine = new LocalAiEngine();
@@ -82,6 +92,8 @@ const state: AppState = {
   pdfUrl: null,
   showPdfViewer: false,
   pdfPageNumber: 1,
+  pdfDocument: null,
+  pdfPageCount: 0,
 };
 
 function getAvailablePresets(): LocalModelPreset[] {
@@ -168,6 +180,16 @@ async function unlockWithPassphrase(passphrase: string): Promise<void> {
       pdfCopy.set(pdfBytes);
       const pdfBlob = new Blob([pdfCopy], { type: "application/pdf" });
       state.pdfUrl = URL.createObjectURL(pdfBlob);
+      try {
+        state.pdfDocument = await getDocument({
+          data: pdfCopy,
+          useSystemFonts: true,
+        }).promise;
+        state.pdfPageCount = state.pdfDocument.numPages;
+      } catch {
+        state.pdfDocument = null;
+        state.pdfPageCount = 0;
+      }
     }
     state.messages = [];
     state.activeChunkIds = [];
@@ -203,6 +225,8 @@ function lockVault(): void {
   state.pdfUrl = null;
   state.showPdfViewer = false;
   state.pdfPageNumber = 1;
+  state.pdfDocument = null;
+  state.pdfPageCount = 0;
   void aiEngine.unload();
   render();
 }
@@ -656,8 +680,15 @@ function renderWorkspace(root: HTMLElement): void {
               ? `
           <div class="source-header">
             <h3>Original PDF</h3>
+            <div class="pdf-page-controls">
+              <button id="pdf-prev-btn" class="btn btn-secondary btn-sm" type="button">Previous</button>
+              <span id="pdf-page-label">Page ${state.pdfPageNumber}${state.pdfPageCount ? ` / ${state.pdfPageCount}` : ""}</span>
+              <button id="pdf-next-btn" class="btn btn-secondary btn-sm" type="button">Next</button>
+            </div>
           </div>
-          <iframe class="pdf-viewer" src="${state.pdfUrl}#page=${state.pdfPageNumber}&view=FitH&toolbar=0&navpanes=0" title="Original PDF document, page ${state.pdfPageNumber}"></iframe>
+          <div class="pdf-canvas-wrap">
+            <canvas id="pdf-canvas" class="pdf-canvas" aria-label="Original PDF page ${state.pdfPageNumber}"></canvas>
+          </div>
           `
               : `
           <div class="source-header">
@@ -703,6 +734,12 @@ function renderWorkspace(root: HTMLElement): void {
   `;
 
   document.getElementById("lock-btn")?.addEventListener("click", lockVault);
+  document.getElementById("pdf-prev-btn")?.addEventListener("click", () => {
+    void renderPdfPage(state.pdfPageNumber - 1);
+  });
+  document.getElementById("pdf-next-btn")?.addEventListener("click", () => {
+    void renderPdfPage(state.pdfPageNumber + 1);
+  });
   document.querySelector(".source-pane")?.addEventListener("contextmenu", (event) => {
     event.preventDefault();
   });
@@ -777,6 +814,39 @@ function render(): void {
     renderLockScreen(root);
   } else {
     renderWorkspace(root);
+    if (state.pdfDocument && state.showPdfViewer) {
+      void renderPdfPage(state.pdfPageNumber);
+    }
+  }
+}
+
+async function renderPdfPage(pageNumber: number): Promise<void> {
+  if (!state.pdfDocument) return;
+  const canvas = document.getElementById("pdf-canvas") as HTMLCanvasElement | null;
+  if (!canvas) return;
+  const safePage = Math.max(1, Math.min(state.pdfPageCount, pageNumber));
+  state.pdfPageNumber = safePage;
+  try {
+    const page = await state.pdfDocument.getPage(safePage);
+    const wrap = canvas.parentElement;
+    const availableWidth = wrap?.clientWidth ?? 600;
+    const availableHeight = wrap?.clientHeight ?? 700;
+    const natural = page.getViewport({ scale: 1 });
+    const scale = Math.min(
+      1.5,
+      (availableWidth - 24) / natural.width,
+      (availableHeight - 24) / natural.height
+    );
+    const viewport = page.getViewport({ scale: Math.max(0.25, scale) });
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
+    await page.render({ canvasContext: context, viewport }).promise;
+    const label = document.getElementById("pdf-page-label");
+    if (label) label.textContent = `Page ${safePage} / ${state.pdfPageCount}`;
+  } catch {
+    return;
   }
 }
 
