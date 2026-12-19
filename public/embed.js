@@ -8,7 +8,7 @@
   if (window.location.protocol === "file:") {
     console.warn("Private Book AI embed requires an HTTP/HTTPS origin (e.g. npm run dev or static hosting).");
   }
-  var label = currentScript.getAttribute("data-label") || "Ask the Book";
+  var label = currentScript.getAttribute("data-label") || "Ask About a PDF";
   var accent = currentScript.getAttribute("data-accent") || "#9a4d12";
 
   var isOpen = false;

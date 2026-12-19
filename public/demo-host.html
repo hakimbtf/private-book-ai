@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Author Website Demo — Embedded Private Book AI</title>
+    <title>Website Demo — Embedded Private PDF AI</title>
     <style>
       body {
         font-family: Georgia, serif;
@@ -47,22 +47,21 @@
       folder and open <code>http://localhost:5173/demo-host.html</code> instead.
     </div>
 
-    <h1>The Clockwork Library — Official Book Page</h1>
+    <h1>My Reading Website</h1>
     <p>
       This page simulates your existing website (WordPress, Webflow, Hugo, static HTML, etc.).
       Notice that the full book text is <strong>not</strong> embedded in this HTML page, so web
       scrapers and AI crawlers cannot read it.
     </p>
     <p>
-      Click the <strong>Ask the Book</strong> button in the bottom-right corner and enter the demo
-      access code <code>vespera-demo-2026</code> to unlock and chat with the book locally in your
-      browser.
+      This example links the floating chatbot to the Cloudflare-hosted PDF upload and account app.
+      Users can register, upload PDFs, save chats, and return to their documents from any device.
     </p>
     <h2>1-Line Embed Snippet</h2>
     <pre>&lt;script
-  src="https://your-book-ai.pages.dev/embed.js"
-  data-src="https://your-book-ai.pages.dev/?embed=1"
-  data-label="Ask the Book"
+  src="https://hakimbtf.github.io/private-book-ai/embed.js"
+  data-src="https://hakimbtf.github.io/private-book-ai/upload.html"
+  data-label="Ask About a PDF"
 &gt;&lt;/script&gt;</pre>
 
     <script>
@@ -71,8 +70,8 @@
       } else {
         var s = document.createElement("script");
         s.src = "./embed.js";
-        s.setAttribute("data-src", "./index.html?embed=1");
-        s.setAttribute("data-label", "Ask the Book");
+        s.setAttribute("data-src", "./upload.html");
+        s.setAttribute("data-label", "Ask About a PDF");
         document.body.appendChild(s);
       }
     </script>
