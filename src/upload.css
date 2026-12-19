@@ -110,6 +110,8 @@ body {
   grid-template-columns: 1fr 1fr;
 }
 
+.mobile-tabs { display: none; }
+
 .chat-pane, .pdf-pane {
   min-width: 0;
   min-height: 0;
@@ -438,17 +440,45 @@ body {
 }
 
 @media (max-width: 860px) {
+  .shell { height: 100dvh; min-height: 100svh; grid-template-rows: auto minmax(0, 1fr); }
+  .shell:has(.mobile-tabs) { grid-template-rows: auto auto minmax(0, 1fr); }
+  .topbar { gap: 8px; padding: 8px 12px; }
+  .brand { gap: 7px; }
+  .brand .pill { font-size: 10px; padding: 4px 7px; }
+  .username { display: none; }
+  .controls { max-width: none; flex-shrink: 0; }
+  .controls .btn { padding: 8px 9px; }
+  .mobile-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 7px 12px; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .mobile-tab { min-height: 42px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-weight: 700; }
+  .mobile-tab.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
   .main-grid {
-    grid-template-columns: 1fr;
-    grid-template-rows: 1fr 48vh;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
   }
+  .main-grid[data-mobile-view="chat"] .pdf-pane,
+  .main-grid[data-mobile-view="pdf"] .chat-pane { display: none; }
   .chat-pane {
     border-right: 0;
-  }
-  .controls {
-    max-width: 55%;
   }
   .token {
     width: 140px;
   }
+  .messages { padding: 12px; }
+  .composer { padding: 8px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+  .composer input { min-width: 0; font-size: 16px; }
+  .pdf-canvas-scroll { justify-content: flex-start; padding: 8px; }
+  .pdf-canvas { max-width: 100%; height: auto; }
+  .home-grid { overflow-y: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(180px, 42vh); }
+  .home-upload { width: min(620px, calc(100vw - 24px)); margin: 16px auto; padding: 18px; }
+  .chat-list-pane { border-left: 0; border-top: 1px solid var(--border); }
+  .chat-list { max-height: 42vh; }
+  .auth-card { width: min(460px, calc(100vw - 24px)); padding: 20px; }
+  .btn, .chat-open, .citation { min-height: 42px; }
+}
+
+@media (max-width: 420px) {
+  .brand strong { max-width: 42vw; font-size: 14px; }
+  .topbar { gap: 5px; }
+  .controls .btn { font-size: 12px; }
 }

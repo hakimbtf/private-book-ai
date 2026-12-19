@@ -47,13 +47,13 @@ const uploadWorkerUrl =
 
 let accountToken = localStorage.getItem("private-pdf-account-token") || "";
 let accountUsername = localStorage.getItem("private-pdf-account-name") || "";
+let accountPassword = "";
 let chatId = "";
 let pdfUrl = "";
 let fileName = "";
 const pdfUrlCache = new Map<string, string>();
 let currentPdfDocument: any = null;
 let pdfPageNumber = 1;
-let encryptionPassphrase = "";
 let currentChunks: Array<{ id: string; page: number; text: string }> = [];
 let currentMessages: StoredMessage[] = [];
 const encryptionKeys = new Map<string, CryptoKey>();
@@ -67,28 +67,18 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
-async function getEncryptionPassphrase(confirmNew = false): Promise<string> {
-  const field = document.getElementById("encryption-passphrase") as HTMLInputElement | null;
-  const entered = field?.value || "";
-  if (entered) {
-    if (entered.length < 12) throw new Error("Use an encryption passphrase with at least 12 characters.");
-    if (confirmNew && !encryptionPassphrase) {
-      const confirmation = window.prompt("Confirm your separate PDF encryption passphrase.");
-      if (confirmation !== entered) throw new Error("The passphrases did not match.");
-    }
-    encryptionPassphrase = entered;
-  }
-  if (encryptionPassphrase) return encryptionPassphrase;
-  const prompted = window.prompt(confirmNew
-    ? "Create a separate PDF encryption passphrase. It is never sent to Cloudflare."
-    : "Enter your separate PDF encryption passphrase. It is never sent to Cloudflare.");
-  if (!prompted) throw new Error("Enter your PDF encryption passphrase to open this chat.");
-  if (prompted.length < 12) throw new Error("Use an encryption passphrase with at least 12 characters.");
-  if (confirmNew && window.prompt("Confirm your PDF encryption passphrase.") !== prompted) {
-    throw new Error("The passphrases did not match.");
-  }
-  encryptionPassphrase = prompted;
-  return encryptionPassphrase;
+async function getAccountPassword(): Promise<string> {
+  if (accountPassword) return accountPassword;
+  const entered = window.prompt("Enter your account password to unlock this chat on this device.");
+  if (!entered) throw new Error("Your account password is needed to unlock this chat.");
+  accountPassword = entered;
+  return accountPassword;
+}
+
+async function getLegacyPassphrase(): Promise<string> {
+  const entered = window.prompt("This chat still uses its old separate passphrase. Enter it once to move the chat to your account password.");
+  if (!entered) throw new Error("The old PDF passphrase is needed to migrate this chat.");
+  return entered;
 }
 
 function makeRelevantExcerpts(query: string, chunks: Array<{ id: string; page: number; text: string }>): Source[] {
@@ -156,6 +146,7 @@ function renderAuth(mode: "login" | "register" = "login", status = "") {
 async function submitAuth(mode: "login" | "register") {
   const username = (document.getElementById("username") as HTMLInputElement).value.trim();
   const password = (document.getElementById("password") as HTMLInputElement).value;
+  accountPassword = password;
   const status = document.getElementById("auth-status") as HTMLElement;
   status.textContent = mode === "login" ? "Logging in..." : "Creating account...";
   status.className = "status";
@@ -188,9 +179,7 @@ async function renderHome(status = "") {
       <div class="home-grid">
         <section class="upload-card home-upload">
           <h1>Upload a PDF</h1>
-          <p>New PDFs, extracted text, and saved chat are encrypted in this browser before storage. Older chats are encrypted when you first open each one; Cloudflare may retain prior unencrypted D1 history for up to 7 days on Free or 30 days on Paid. Choose a separate passphrase with at least 12 characters. If you forget it, encrypted content cannot be recovered.</p>
-          <label for="encryption-passphrase">PDF encryption passphrase</label>
-          <input id="encryption-passphrase" class="input" type="password" minlength="12" autocomplete="new-password" placeholder="Use a separate passphrase" />
+          <p>PDFs and saved chats are encrypted in this browser before storage. Your account password unlocks them on other devices. Cloudflare receives the password during login and can derive this storage key. Older chats are upgraded when opened; Cloudflare may retain prior unencrypted D1 history for up to 7 days on Free or 30 days on Paid.</p>
           <p class="hint">When you ask Llama a question, Cloudflare receives the question and relevant PDF excerpts to generate an answer.</p>
           <input id="pdf-input" class="file-input" type="file" accept="application/pdf" />
           <button id="upload-btn" class="btn btn-primary" type="button">Upload &amp; Chat</button>
@@ -230,7 +219,7 @@ async function loadChatList() {
     <article class="chat-list-item" data-chat-id="${escapeHtml(chat.id)}">
       <button class="chat-open" type="button" data-open-chat="${escapeHtml(chat.id)}">
         <strong>${escapeHtml(chat.title)}</strong>
-        <span>${chat.page_count} pages • ${escapeHtml(chat.updated_at.slice(0, 10))} • ${Number(chat.encryption_version) === 1 ? "Encrypted" : "Needs encryption"}</span>
+        <span>${chat.page_count} pages • ${escapeHtml(chat.updated_at.slice(0, 10))} • ${Number(chat.encryption_version) >= 1 ? "Encrypted" : "Needs encryption"}</span>
       </button>
       <button class="chat-delete" type="button" data-delete-chat="${escapeHtml(chat.id)}" title="Delete chat">×</button>
     </article>
@@ -252,7 +241,7 @@ async function logout() {
   for (const cachedUrl of pdfUrlCache.values()) URL.revokeObjectURL(cachedUrl);
   pdfUrlCache.clear();
   encryptionKeys.clear();
-  encryptionPassphrase = "";
+  accountPassword = "";
   currentChunks = [];
   currentMessages = [];
   pdfUrl = "";
@@ -283,7 +272,7 @@ async function uploadPdf() {
   fileName = file.name;
 
   try {
-    const passphrase = await getEncryptionPassphrase(true);
+    const passphrase = `${await getAccountPassword()}::private-pdf-storage-v2`;
     const encryptionSalt = randomBytes(16);
     const saltText = toBase64(encryptionSalt);
     const encryptionKey = await derivePdfKey(passphrase, encryptionSalt);
@@ -317,7 +306,7 @@ async function uploadPdf() {
       token: accountToken,
       title: file.name,
       pageCount,
-      encryptionVersion: 1,
+      encryptionVersion: 2,
       encryptionSalt: saltText,
       chunks: encryptedChunks,
       encryptedMessages,
@@ -357,13 +346,15 @@ async function openChat(id: string) {
   }
   try {
     const chat = result.data.chat;
-    const passphrase = await getEncryptionPassphrase(Number(chat.encryptionVersion) !== 1);
+    const version = Number(chat.encryptionVersion) || 0;
+    const password = await getAccountPassword();
+    const passphrase = version === 1 ? await getLegacyPassphrase() : `${password}::private-pdf-storage-v2`;
     let key: CryptoKey;
     let chunks: Array<{ id: string; page: number; text: string }>;
     let messages: StoredMessage[];
     let pdfBytes: Uint8Array | null = null;
 
-    if (Number(chat.encryptionVersion) === 1) {
+    if (version === 1 || version === 2) {
       if (!isEncryptedPayload(chat.chunks) || !chat.encryptionSalt || !isEncryptedPayload(chat.encryptedMessages)) {
         throw new Error("This encrypted chat is incomplete. Its content cannot be opened safely.");
       }
@@ -380,6 +371,40 @@ async function openChat(id: string) {
         if (!pdfResult.ok) throw new Error("Could not load the encrypted PDF.");
         const encryptedBytes = new Uint8Array(await pdfResult.arrayBuffer());
         pdfBytes = await decryptRawBytes(key, chat.pdfEncryptionIv, encryptedBytes);
+      }
+      if (version === 1) {
+        const salt = randomBytes(16);
+        const upgradedKey = await derivePdfKey(`${password}::private-pdf-storage-v2`, salt);
+        const encryptedChunks = await encryptJson(upgradedKey, chunks);
+        const encryptedMessages = await encryptJson(upgradedKey, messages);
+        const encryptedPdf = pdfBytes ? await encryptRawBytes(upgradedKey, pdfBytes) : null;
+        if (encryptedPdf) {
+          const upload = await fetch(`${uploadWorkerUrl.replace(/\/$/, "")}/account/chat-pdf-upload?chatId=${encodeURIComponent(id)}&iv=${encodeURIComponent(encryptedPdf.iv)}`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${accountToken}`, "Content-Type": "application/octet-stream" },
+            body: encryptedPdf.data.buffer,
+          });
+          if (!upload.ok) throw new Error("Could not upgrade the stored PDF encryption.");
+        }
+        const migrated = await post("/account/chat-encrypt", {
+          token: accountToken, chatId: id, encryptionVersion: 2, encryptionSalt: toBase64(salt),
+          chunks: encryptedChunks, encryptedMessages, pdfEncryptionIv: encryptedPdf?.iv || null,
+        });
+        if (!migrated.ok) {
+          if (pdfBytes) {
+            const restore = await encryptRawBytes(key, pdfBytes);
+            await fetch(`${uploadWorkerUrl.replace(/\/$/, "")}/account/chat-pdf-upload?chatId=${encodeURIComponent(id)}&iv=${encodeURIComponent(restore.iv)}`, {
+              method: "POST",
+              headers: { Authorization: `Bearer ${accountToken}`, "Content-Type": "application/octet-stream" },
+              body: restore.data.buffer,
+            }).catch(() => undefined);
+          }
+          throw new Error(migrated.data.error || "Could not upgrade this chat encryption.");
+        }
+        key = upgradedKey;
+        chat.encryptionVersion = 2;
+        chat.encryptionSalt = toBase64(salt);
+        chat.pdfEncryptionIv = encryptedPdf?.iv || null;
       }
     } else {
       chunks = chat.chunks as Array<{ id: string; page: number; text: string }>;
@@ -417,9 +442,11 @@ async function openChat(id: string) {
       const migrated = await post("/account/chat-encrypt", {
         token: accountToken,
         chatId: id,
+        encryptionVersion: 2,
         encryptionSalt: toBase64(salt),
         chunks: encryptedChunks,
         encryptedMessages,
+        pdfEncryptionIv: encryptedPdf?.iv || null,
       });
       if (!migrated.ok) {
         if (pdfBytes && encryptedPdf) {
@@ -434,7 +461,7 @@ async function openChat(id: string) {
         }
         throw new Error(migrated.data.error || "Could not encrypt this older chat.");
       }
-      chat.encryptionVersion = 1;
+      chat.encryptionVersion = 2;
       chat.encryptionSalt = toBase64(salt);
       chat.pdfEncryptionIv = encryptedPdf?.iv || null;
     }
@@ -476,7 +503,11 @@ function renderWorkspace(title: string, messages: StoredMessage[], loadingPdf = 
           <button id="home-btn" class="btn" type="button">Saved chats</button>
         </div>
       </header>
-      <div class="main-grid">
+      <nav class="mobile-tabs" role="tablist" aria-label="Chat and PDF">
+        <button class="mobile-tab active" type="button" role="tab" aria-selected="true" data-mobile-tab="chat">Chat</button>
+        <button class="mobile-tab" type="button" role="tab" aria-selected="false" data-mobile-tab="pdf">PDF</button>
+      </nav>
+      <div class="main-grid" data-mobile-view="chat">
         <section class="chat-pane" aria-label="PDF chat">
           <div id="messages" class="messages">
             ${messages.map(renderStoredMessage).join("")}
@@ -503,6 +534,9 @@ function renderWorkspace(title: string, messages: StoredMessage[], loadingPdf = 
     </main>
   `;
   document.getElementById("home-btn")?.addEventListener("click", () => void renderHome());
+  document.querySelectorAll<HTMLButtonElement>("[data-mobile-tab]").forEach((button) => {
+    button.addEventListener("click", () => setMobileView(button.dataset.mobileTab as "chat" | "pdf"));
+  });
   document.getElementById("chat-form")?.addEventListener("submit", askQuestion);
   document.querySelector(".pdf-pane")?.addEventListener("contextmenu", (event) => {
     event.preventDefault();
@@ -716,7 +750,18 @@ async function askQuestion(event: SubmitEvent) {
 
 function openCitationPage(page: string) {
   if (!pdfUrl) return;
+  setMobileView("pdf");
   void showPdfPage(Number(page));
+}
+
+function setMobileView(view: "chat" | "pdf") {
+  const grid = document.querySelector(".main-grid");
+  grid?.setAttribute("data-mobile-view", view);
+  document.querySelectorAll<HTMLButtonElement>("[data-mobile-tab]").forEach((button) => {
+    const active = button.dataset.mobileTab === view;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+  });
 }
 
 async function start() {

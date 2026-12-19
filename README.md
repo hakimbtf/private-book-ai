@@ -111,11 +111,13 @@ npm run dev
 ## Encrypted PDF Chats
 
 Open `/upload.html` on the GitHub Pages app. The browser extracts PDF text and encrypts
-the PDF, passages, and saved chat with a separate passphrase before storing them in
-Cloudflare R2 and D1. The passphrase stays in the browser and is not sent to Cloudflare.
-Use at least 12 characters and keep a copy somewhere safe: encrypted content cannot be
-recovered if the passphrase is lost. Filenames and account metadata remain visible to the
-Worker.
+the PDF, passages, and saved chat with a key derived from your account password before
+storing them in Cloudflare R2 and D1. This lets you open chats on another device with the
+same account. The Worker receives your password during login and can derive the storage
+key. Keep your account password safe: encrypted content cannot be recovered without it.
+Filenames and account metadata remain visible to the Worker. Older chats encrypted with
+the previous separate passphrase are upgraded when opened; those require the old phrase
+once.
 
 When you ask a question, the browser decrypts the passages locally, selects relevant
 excerpts, and sends those excerpts and your question to Cloudflare Workers AI. Cloudflare

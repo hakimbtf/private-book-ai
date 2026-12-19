@@ -378,13 +378,13 @@ export default {
       if (url.pathname === "/account/chat-create") {
         const title = String(body?.title || "Uploaded PDF").slice(0, 200);
         const pageCount = Math.max(1, Math.min(2000, Number(body?.pageCount) || 1));
-        const encryptionVersion = Number(body?.encryptionVersion) === 1 ? 1 : 0;
-        const encryptionSalt = encryptionVersion === 1 ? String(body?.encryptionSalt || "") : null;
-        const chunks = encryptionVersion === 1
+        const encryptionVersion = Number(body?.encryptionVersion) === 2 ? 2 : Number(body?.encryptionVersion) === 1 ? 1 : 0;
+        const encryptionSalt = encryptionVersion > 0 ? String(body?.encryptionSalt || "") : null;
+        const chunks = encryptionVersion > 0
           ? body?.chunks
           : sanitizeChunks(body?.chunks, pageCount);
-        const encryptedMessages = encryptionVersion === 1 ? body?.encryptedMessages : null;
-        if (encryptionVersion === 1 &&
+        const encryptedMessages = encryptionVersion > 0 ? body?.encryptedMessages : null;
+        if (encryptionVersion > 0 &&
           (!isValidEncryptedPayload(chunks) ||
             !isValidEncryptedPayload(encryptedMessages) ||
             !/^[A-Za-z0-9+/=_-]{16,128}$/.test(encryptionSalt))) {
@@ -424,10 +424,12 @@ export default {
           "SELECT id FROM chats WHERE id = ? AND user_id = ?"
         ).bind(chatId, user.id).first();
         if (!chat) return jsonResponse({ error: "Chat not found." }, 404, corsHeaders);
+        const encryptionVersion = Number(body?.encryptionVersion) === 2 ? 2 : 1;
+        const pdfEncryptionIv = body?.pdfEncryptionIv ? String(body.pdfEncryptionIv) : null;
         await env.DB.batch([
           env.DB.prepare(
-            "UPDATE chats SET chunks_json = ?, encryption_version = 1, encryption_salt = ?, encrypted_messages_json = ?, updated_at = ? WHERE id = ? AND user_id = ?"
-          ).bind(JSON.stringify(body.chunks), encryptionSalt, JSON.stringify(body.encryptedMessages), new Date().toISOString(), chatId, user.id),
+            "UPDATE chats SET chunks_json = ?, encryption_version = ?, encryption_salt = ?, encrypted_messages_json = ?, pdf_encryption_iv = COALESCE(?, pdf_encryption_iv), updated_at = ? WHERE id = ? AND user_id = ?"
+          ).bind(JSON.stringify(body.chunks), encryptionVersion, encryptionSalt, JSON.stringify(body.encryptedMessages), pdfEncryptionIv, new Date().toISOString(), chatId, user.id),
           env.DB.prepare("DELETE FROM messages WHERE chat_id = ?").bind(chatId),
         ]);
         return jsonResponse({ ok: true }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
@@ -439,7 +441,7 @@ export default {
           return jsonResponse({ error: "Encrypted chat content is invalid." }, 400, corsHeaders);
         }
         const result = await env.DB.prepare(
-          "UPDATE chats SET encrypted_messages_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND encryption_version = 1"
+          "UPDATE chats SET encrypted_messages_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND encryption_version >= 1"
         ).bind(JSON.stringify(body.encryptedMessages), new Date().toISOString(), chatId, user.id).run();
         if (!result.meta?.changes) return jsonResponse({ error: "Encrypted chat not found." }, 404, corsHeaders);
         return jsonResponse({ ok: true }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
@@ -451,7 +453,7 @@ export default {
           "SELECT id, title, page_count, chunks_json, pdf_key, created_at, updated_at, encryption_version, encryption_salt, pdf_encryption_iv, encrypted_messages_json FROM chats WHERE id = ? AND user_id = ?"
         ).bind(chatId, user.id).first();
         if (!chat) return jsonResponse({ error: "Chat not found." }, 404, corsHeaders);
-        const encrypted = Number(chat.encryption_version) === 1;
+        const encrypted = Number(chat.encryption_version) >= 1;
         const messageResult = encrypted
           ? { results: [] }
           : await env.DB.prepare(
@@ -492,7 +494,7 @@ export default {
         ).bind(chatId, user.id).first();
         if (!chat) return jsonResponse({ error: "Chat not found." }, 404, corsHeaders);
 
-        const hits = Number(chat.encryption_version) === 1
+        const hits = Number(chat.encryption_version) >= 1
           ? sanitizeExcerpts(body?.excerpts)
           : searchUploadedChunks(question, JSON.parse(chat.chunks_json), 5);
         if (!hits.length) return jsonResponse({ error: "No relevant PDF passages were provided." }, 400, corsHeaders);
@@ -514,7 +516,7 @@ export default {
           ? aiResult
           : String(aiResult?.response || aiResult?.result?.response || "").trim();
         const cleanedAnswer = cleanAnswer(answer);
-        if (Number(chat.encryption_version) !== 1) {
+        if (Number(chat.encryption_version) < 1) {
           const now = new Date().toISOString();
           const userMessageId = crypto.randomUUID();
           const assistantMessageId = crypto.randomUUID();
