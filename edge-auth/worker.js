@@ -195,11 +195,15 @@ export default {
       }
 
       const aiResult = await env.AI.run(activeModel, aiOptions);
-      const answer =
-        typeof aiResult === "string"
+      const aiChoice = aiResult?.choices?.[0] || aiResult?.result?.choices?.[0];
+      const aiMessage = aiChoice?.message;
+      const rawAnswer = typeof aiMessage?.content === "string"
+        ? aiMessage.content
+        : typeof aiResult === "string"
           ? aiResult
-          : String(aiResult?.response || aiResult?.result?.response || "").trim();
-      const rawToolCalls = aiResult?.tool_calls || aiResult?.result?.tool_calls || [];
+          : aiResult?.response || aiResult?.result?.response || "";
+      const answer = String(rawAnswer || "").trim();
+      const rawToolCalls = aiMessage?.tool_calls || aiResult?.tool_calls || aiResult?.result?.tool_calls || [];
       const toolCalls = normalizeReturnedToolCalls(rawToolCalls);
       const now = Math.floor(Date.now() / 1000);
       const responseBody = {
@@ -211,7 +215,11 @@ export default {
           {
             index: 0,
             message: { role: "assistant", content: answer || null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) },
-            finish_reason: toolCalls.length ? "tool_calls" : "stop",
+            finish_reason: toolCalls.length
+              ? "tool_calls"
+              : ["stop", "length", "content_filter"].includes(aiChoice?.finish_reason)
+                ? aiChoice.finish_reason
+                : "stop",
           },
         ],
         usage: {
@@ -958,7 +966,13 @@ function openAIStreamingResponse(aiStream, model, corsHeaders) {
         } catch {
           return;
         }
-        const text = typeof payload?.response === "string" ? payload.response : "";
+        const text = typeof payload?.response === "string"
+          ? payload.response
+          : typeof payload?.choices?.[0]?.delta?.content === "string"
+            ? payload.choices[0].delta.content
+            : typeof payload?.choices?.[0]?.message?.content === "string"
+              ? payload.choices[0].message.content
+              : "";
         if (text) controller.enqueue(encoder.encode(chunk({ content: text })));
       };
 
