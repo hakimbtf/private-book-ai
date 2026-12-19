@@ -9,7 +9,7 @@ Integrate private, book-grounded GenAI into any website **for \$0/month**, **wit
 ## Architecture: GitHub Pages + Cloudflare Workers AI (0% PC Load)
 
 1. **AES-256-GCM Encrypted Vault on GitHub Pages:** `npm run encrypt-book` chunks your `.md`, `.txt`, or `.json` book and encrypts it with **PBKDF2-SHA256 (600,000 iterations) + AES-256-GCM**. Only ciphertext (`public/vault/book.enc.json`) is committed to GitHub and served by GitHub Pages.
-2. **Cloudflare Workers AI (`edge-auth/`):** Free tier (**100,000 worker req/day + 10,000 AI Neurons/day**). Validates per-reader access tokens and runs open-weights **Llama 3.2 3B** on **Cloudflare's edge GPUs**—so **0% of the AI runs on your PC or your visitors' devices**.
+2. **Cloudflare Workers AI (`edge-auth/`):** Free tier (**100,000 worker req/day + 10,000 AI Neurons/day**). Validates per-reader access tokens and runs open-weights **Qwen 3.8 27B** on **Cloudflare's edge GPUs**—so **0% of the AI runs on your PC or your visitors' devices**.
 3. **Fallback Modes:** Also supports **Instant Local Book Search** (0 MB download) and optional browser Web Workers (`SmolLM2 135M` CPU/WASM or WebGPU).
 4. **Anti-AI-Crawler Hardening:** `robots.txt` blocks `GPTBot`, `CCBot`, `Google-Extended`, `ClaudeBot`, etc., and `index.html` sets `noai, noimageai, noindex, noarchive`.
 5. **1-Line Website Embed:** Drop `embed.js` onto WordPress, Webflow, Ghost, Hugo, or plain HTML to add a floating **"Ask the Book"** drawer.
@@ -95,7 +95,7 @@ Add this single `<script>` tag before `</body>` on your existing website:
 ></script>
 ```
 
-Visitors click **Ask the Book**, enter one of your `READER_TOKENS`, and chat using Cloudflare's remote Llama 3.2 GPU with zero load on your PC.
+Visitors click **Ask the Book**, enter one of your `READER_TOKENS`, and chat using Cloudflare's remote Workers AI with zero load on your PC.
 
 ---
 
@@ -143,9 +143,11 @@ The Cloudflare Worker exposes an OpenAI-compatible chat endpoint:
 - Chat: `POST https://private-book-edge-auth.hakimbtf.workers.dev/v1/chat/completions`
 - Authorization: `Bearer <READER_TOKENS value>`
 
-The included `.continue/config.yaml` uses this endpoint. Replace
-`replace-with-your-reader-bearer-token` with a token listed in the Worker
-`READER_TOKENS` secret. The model runs on Cloudflare Workers AI; VS Code sends no
-code or prompts to a local LLM process.
+The included `.continue/config.yaml` uses this endpoint and selects Cloudflare's
+Qwen 3.8 27B model, which supports function calling. The Worker forwards Continue's
+tool definitions and tool-call history. Configure Continue's
+`CLOUDFLARE_READER_TOKEN` secret with a token listed in the Worker `READER_TOKENS`
+secret. The model runs on Cloudflare Workers AI; VS Code sends no code or prompts
+to a local LLM process.
 
 Demo passphrase for the included sample vault (without `VITE_EDGE_AUTH_URL`): `vespera-demo-2026`.

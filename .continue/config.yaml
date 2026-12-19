@@ -3,12 +3,17 @@ version: 1.0.0
 schema: v1
 
 models:
-  - name: Cloudflare Llama 3.1 8B
+  - name: Cloudflare Qwen 3.8 27B Agent
     provider: openai
-    model: "@cf/meta/llama-3.1-8b-instruct-fast"
+    model: "@cf/qwen/qwen3.8-27b"
     apiBase: https://private-book-edge-auth.hakimbtf.workers.dev/v1
     apiKey: "${{ secrets.CLOUDFLARE_READER_TOKEN }}"
+    capabilities:
+      - tool_use
     roles:
       - chat
       - edit
       - apply
+    defaultCompletionOptions:
+      contextLength: 131072
+      maxTokens: 4096

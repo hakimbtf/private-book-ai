@@ -1,7 +1,7 @@
 /**
  * Free-Tier Cloudflare Worker: Reader Auth Gate + Remote Workers AI (10k Neurons/day free).
  *
- * Runs open-weights Llama models on Cloudflare's edge GPUs so 0% of the AI
+ * Runs open-weights Qwen and Llama models on Cloudflare's edge GPUs so 0% of the AI
  * computation runs on your PC or your visitors' devices, while keeping your
  * book encrypted at rest and gated behind revocable per-reader tokens.
  *
@@ -23,7 +23,7 @@ export default {
     }
 
     const url = new URL(request.url);
-    const model = env.AI_MODEL || "@cf/meta/llama-3.2-3b-instruct";
+    const model = env.AI_MODEL || "@cf/qwen/qwen3.8-27b";
 
     if (url.pathname === "/upload-session" || url.pathname === "/upload-chat") {
       return jsonResponse(
@@ -111,6 +111,7 @@ export default {
         return jsonResponse({ error: { message: "Invalid bearer token.", type: "auth_error" } }, 401, corsHeaders);
       }
       const models = [
+        "@cf/qwen/qwen3.8-27b",
         "@cf/meta/llama-3.1-8b-instruct-fast",
         "@cf/meta/llama-3.2-3b-instruct",
       ];
@@ -150,23 +151,13 @@ export default {
       }
 
       const allowedModels = new Set([
+        "@cf/qwen/qwen3.8-27b",
         "@cf/meta/llama-3.1-8b-instruct-fast",
         "@cf/meta/llama-3.2-3b-instruct",
       ]);
       const requestedModel = String(body?.model || model).trim();
       const activeModel = allowedModels.has(requestedModel) ? requestedModel : model;
-      const messages = Array.isArray(body?.messages)
-        ? body.messages
-            .filter((message) =>
-              ["system", "user", "assistant"].includes(message?.role) &&
-              typeof message?.content === "string"
-            )
-            .slice(-20)
-            .map((message) => ({
-              role: message.role,
-              content: message.content.slice(0, 8000),
-            }))
-        : [];
+      const messages = normalizeAgentMessages(body?.messages);
 
       if (!messages.length) {
         return jsonResponse({ error: { message: "Messages are required.", type: "invalid_request_error" } }, 400, corsHeaders);
@@ -178,11 +169,24 @@ export default {
           ? Math.max(0, Math.min(2, body.temperature))
           : 0.2,
         max_tokens: typeof body?.max_tokens === "number"
-          ? Math.max(1, Math.min(2048, Math.floor(body.max_tokens)))
+          ? Math.max(1, Math.min(4096, Math.floor(body.max_tokens)))
           : 512,
       };
 
-      if (body?.stream === true) {
+      if (activeModel === "@cf/qwen/qwen3.8-27b") {
+        aiOptions.reasoning_effort = ["low", "medium", "xhigh"].includes(body?.reasoning_effort)
+          ? body.reasoning_effort
+          : "medium";
+      }
+
+      const tools = normalizeAgentTools(body?.tools);
+      if (tools.length) aiOptions.tools = tools;
+      if (isValidToolChoice(body?.tool_choice)) aiOptions.tool_choice = body.tool_choice;
+
+      // Workers AI's binding returns structured tool_calls for non-streaming
+      // requests. Buffer tool-enabled turns, then encode a standard OpenAI SSE
+      // response so Continue can execute each call and send its result back.
+      if (body?.stream === true && !tools.length) {
         const aiStream = await env.AI.run(activeModel, {
           ...aiOptions,
           stream: true,
@@ -195,7 +199,8 @@ export default {
         typeof aiResult === "string"
           ? aiResult
           : String(aiResult?.response || aiResult?.result?.response || "").trim();
-      const cleanedAnswer = cleanAnswer(answer);
+      const rawToolCalls = aiResult?.tool_calls || aiResult?.result?.tool_calls || [];
+      const toolCalls = normalizeReturnedToolCalls(rawToolCalls);
       const now = Math.floor(Date.now() / 1000);
       const responseBody = {
         id: `chatcmpl-${crypto.randomUUID()}`,
@@ -205,8 +210,8 @@ export default {
         choices: [
           {
             index: 0,
-            message: { role: "assistant", content: answer },
-            finish_reason: "stop",
+            message: { role: "assistant", content: answer || null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) },
+            finish_reason: toolCalls.length ? "tool_calls" : "stop",
           },
         ],
         usage: {
@@ -215,6 +220,9 @@ export default {
           total_tokens: 0,
         },
       };
+      if (body?.stream === true) {
+        return openAICompletionStream(responseBody, corsHeaders);
+      }
       return jsonResponse(responseBody, 200, { ...corsHeaders, "Cache-Control": "no-store" });
     }
 
@@ -804,6 +812,106 @@ function jsonResponse(payload, status, headers) {
     headers: {
       ...headers,
       "Content-Type": "application/json",
+    },
+  });
+}
+
+function normalizeAgentMessages(input) {
+  if (!Array.isArray(input)) return [];
+  return input
+    .filter((message) => ["system", "developer", "user", "assistant", "tool"].includes(message?.role))
+    .slice(-100)
+    .map((message) => {
+      const role = message.role === "developer" ? "system" : message.role;
+      const content = typeof message.content === "string"
+        ? message.content.slice(0, 8000)
+        : message.content == null ? "" : JSON.stringify(message.content).slice(0, 8000);
+      const normalized = { role, content };
+      if (role === "assistant" && Array.isArray(message.tool_calls)) {
+        normalized.tool_calls = normalizeReturnedToolCalls(message.tool_calls);
+      }
+      if (role === "tool") {
+        if (typeof message.tool_call_id === "string") normalized.tool_call_id = message.tool_call_id.slice(0, 200);
+        if (typeof message.name === "string") normalized.name = message.name.slice(0, 128);
+      }
+      return normalized;
+    });
+}
+
+function normalizeAgentTools(input) {
+  if (!Array.isArray(input)) return [];
+  return input.slice(0, 128).flatMap((tool) => {
+    const fn = tool?.type === "function" ? tool.function : null;
+    if (!fn || typeof fn.name !== "string" || !fn.name.trim()) return [];
+    const parameters = fn.parameters && typeof fn.parameters === "object" && !Array.isArray(fn.parameters)
+      ? fn.parameters
+      : { type: "object", properties: {} };
+    return [{
+      name: fn.name.trim().slice(0, 128),
+      description: typeof fn.description === "string" ? fn.description.slice(0, 2000) : "",
+      parameters,
+    }];
+  });
+}
+
+function isValidToolChoice(value) {
+  if (["auto", "none", "required"].includes(value)) return true;
+  return Boolean(value && typeof value === "object" && value.type === "function" &&
+    typeof value.function?.name === "string");
+}
+
+function normalizeReturnedToolCalls(input) {
+  if (!Array.isArray(input)) return [];
+  return input.slice(0, 32).flatMap((call, index) => {
+    const fn = call?.function || call;
+    if (typeof fn?.name !== "string" || !fn.name.trim()) return [];
+    const rawArguments = fn.arguments ?? call.arguments ?? {};
+    let args;
+    try {
+      args = typeof rawArguments === "string" ? rawArguments : JSON.stringify(rawArguments);
+    } catch {
+      args = "{}";
+    }
+    return [{
+      id: typeof call.id === "string" ? call.id : `call_${index}_${crypto.randomUUID()}`,
+      type: "function",
+      function: { name: fn.name.trim(), arguments: args || "{}" },
+    }];
+  });
+}
+
+function openAICompletionStream(completion, corsHeaders) {
+  const encoder = new TextEncoder();
+  const choice = completion.choices[0];
+  const frames = [];
+  const chunk = (delta, finishReason = null) => `data: ${JSON.stringify({
+    id: completion.id,
+    object: "chat.completion.chunk",
+    created: completion.created,
+    model: completion.model,
+    choices: [{ index: 0, delta, finish_reason: finishReason }],
+  })}\n\n`;
+  frames.push(chunk({ role: "assistant" }));
+  if (typeof choice.message.content === "string" && choice.message.content) {
+    frames.push(chunk({ content: choice.message.content }));
+  }
+  for (const [index, call] of (choice.message.tool_calls || []).entries()) {
+    frames.push(chunk({ tool_calls: [{
+      index,
+      id: call.id,
+      type: "function",
+      function: { name: call.function.name, arguments: call.function.arguments },
+    }] }));
+  }
+  frames.push(chunk({}, choice.finish_reason));
+  frames.push("data: [DONE]\n\n");
+  return new Response(frames.join(""), {
+    status: 200,
+    headers: {
+      ...corsHeaders,
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
     },
   });
 }

@@ -3,7 +3,7 @@ main = "worker.js"
 compatibility_date = "2025-01-01"
 
 # Free Cloudflare Workers AI binding (10,000 Neurons/day free tier)
-# Runs open-weights Llama on Cloudflare edge GPUs instead of your PC.
+# Runs open-weights models on Cloudflare edge GPUs instead of your PC.
 [ai]
 binding = "AI"
 
@@ -25,8 +25,8 @@ bucket_name = "private-pdf-store"
 ALLOWED_ORIGIN = "https://hakimbtf.github.io"
 # Full URL to your encrypted vault on GitHub Pages:
 VAULT_ORIGIN_URL = "https://hakimbtf.github.io/private-book-ai/vault/book.enc.json"
-# Best allowed general-purpose free-tier model on Cloudflare Workers AI:
-AI_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast"
+# Cloudflare-hosted model with function calling for Continue Agent mode:
+AI_MODEL = "@cf/qwen/qwen3.8-27b"
 
 # Set secrets via CLI before deploying (`cd edge-auth`):
 #   npx wrangler secret put READER_TOKENS
