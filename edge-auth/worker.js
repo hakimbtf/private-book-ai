@@ -162,7 +162,7 @@ export default {
         return jsonResponse({ error: { message: "Messages are required.", type: "invalid_request_error" } }, 400, corsHeaders);
       }
 
-      const aiResult = await env.AI.run(activeModel, {
+      const aiOptions = {
         messages,
         temperature: typeof body?.temperature === "number"
           ? Math.max(0, Math.min(2, body.temperature))
@@ -170,7 +170,17 @@ export default {
         max_tokens: typeof body?.max_tokens === "number"
           ? Math.max(1, Math.min(2048, Math.floor(body.max_tokens)))
           : 512,
-      });
+      };
+
+      if (body?.stream === true) {
+        const aiStream = await env.AI.run(activeModel, {
+          ...aiOptions,
+          stream: true,
+        });
+        return openAIStreamingResponse(aiStream, activeModel, corsHeaders);
+      }
+
+      const aiResult = await env.AI.run(activeModel, aiOptions);
       const answer =
         typeof aiResult === "string"
           ? aiResult
@@ -712,6 +722,89 @@ function jsonResponse(payload, status, headers) {
     headers: {
       ...headers,
       "Content-Type": "application/json",
+    },
+  });
+}
+
+function openAIStreamingResponse(aiStream, model, corsHeaders) {
+  const reader = aiStream.getReader();
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  const id = `chatcmpl-${crypto.randomUUID()}`;
+  const created = Math.floor(Date.now() / 1000);
+  let buffer = "";
+  let finished = false;
+
+  const chunk = (delta, finishReason = null) =>
+    `data: ${JSON.stringify({
+      id,
+      object: "chat.completion.chunk",
+      created,
+      model,
+      choices: [{ index: 0, delta, finish_reason: finishReason }],
+    })}\n\n`;
+
+  const output = new ReadableStream({
+    async start(controller) {
+      const emitFrame = (frame) => {
+        const data = frame
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trimStart())
+          .join("\n");
+        if (!data) return;
+        if (data === "[DONE]") {
+          if (!finished) {
+            controller.enqueue(encoder.encode(chunk({}, "stop")));
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            finished = true;
+          }
+          return;
+        }
+
+        let payload;
+        try {
+          payload = JSON.parse(data);
+        } catch {
+          return;
+        }
+        const text = typeof payload?.response === "string" ? payload.response : "";
+        if (text) controller.enqueue(encoder.encode(chunk({ content: text })));
+      };
+
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+          const frames = buffer.split(/\r?\n\r?\n/);
+          buffer = frames.pop() || "";
+          for (const frame of frames) emitFrame(frame);
+          if (done) break;
+        }
+        if (buffer.trim()) emitFrame(buffer);
+        if (!finished) {
+          controller.enqueue(encoder.encode(chunk({}, "stop")));
+          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+        }
+        controller.close();
+      } catch (error) {
+        controller.error(error);
+      } finally {
+        reader.releaseLock();
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+
+  return new Response(output, {
+    status: 200,
+    headers: {
+      ...corsHeaders,
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
     },
   });
 }
