@@ -108,15 +108,30 @@ npm run dev
 ```
 
 
-## Cloudflare: Upload Any PDF
+## Encrypted PDF Chats
 
-Open `/upload.html` on the GitHub Pages app. The browser parses the PDF and creates
-temporary text passages; only those passages are sent to the existing Cloudflare Worker.
-The Worker stores each session in Cloudflare KV for 30 minutes, searches the passages,
-and runs open-weights Workers AI on Cloudflare.
+Open `/upload.html` on the GitHub Pages app. The browser extracts PDF text and encrypts
+the PDF, passages, and saved chat with a separate passphrase before storing them in
+Cloudflare R2 and D1. The passphrase stays in the browser and is not sent to Cloudflare.
+Use at least 12 characters and keep a copy somewhere safe: encrypted content cannot be
+recovered if the passphrase is lost. Filenames and account metadata remain visible to the
+Worker.
 
-No PDF bytes or extracted passages are sent to OpenAI, Google, Anthropic, or another
-external inference provider. End Session deletes the temporary KV session immediately.
+When you ask a question, the browser decrypts the passages locally, selects relevant
+excerpts, and sends those excerpts and your question to Cloudflare Workers AI. Cloudflare
+processes them to generate the answer. The answer and conversation are encrypted in the
+browser before being saved. This protects stored PDF content, but it does not hide prompts
+or responses from Cloudflare while they are being processed. Workers AI states that it
+does not train on customer content and does not retain standard inference inputs after
+processing; see [Cloudflare's data-use policy](https://developers.cloudflare.com/workers-ai/platform/data-usage/).
+
+Older chats created before client-side encryption are encrypted when opened for the first
+time in the updated app. Until each old chat is opened and migrated, its existing copy
+remains unencrypted in Cloudflare storage. The retired temporary upload endpoints no
+longer accept PDF passages. Cloudflare D1 Time Travel can retain prior database states
+for 7 days on the Free plan or 30 days on the Paid plan, so a migrated chat's older
+plaintext database version may remain recoverable by the account during that window
+([Cloudflare D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)).
 
 ## Use It as a VS Code Agent
 

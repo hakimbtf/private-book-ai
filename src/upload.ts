@@ -1,6 +1,17 @@
 import "./upload.css";
 import { getDocument, GlobalWorkerOptions } from "pdfjs-dist/legacy/build/pdf.mjs";
 import pdfWorkerUrl from "pdfjs-dist/legacy/build/pdf.worker.mjs?url";
+import {
+  decryptJson,
+  decryptRawBytes,
+  derivePdfKey,
+  encryptJson,
+  encryptRawBytes,
+  fromBase64,
+  isEncryptedPayload,
+  randomBytes,
+  toBase64,
+} from "./lib/pdf-crypto";
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -10,6 +21,7 @@ interface ChatSummary {
   page_count: number;
   created_at: string;
   updated_at: string;
+  encryption_version: number;
 }
 
 interface Source {
@@ -41,6 +53,10 @@ let fileName = "";
 const pdfUrlCache = new Map<string, string>();
 let currentPdfDocument: any = null;
 let pdfPageNumber = 1;
+let encryptionPassphrase = "";
+let currentChunks: Array<{ id: string; page: number; text: string }> = [];
+let currentMessages: StoredMessage[] = [];
+const encryptionKeys = new Map<string, CryptoKey>();
 
 function escapeHtml(raw: string): string {
   return raw
@@ -49,6 +65,47 @@ function escapeHtml(raw: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+async function getEncryptionPassphrase(confirmNew = false): Promise<string> {
+  const field = document.getElementById("encryption-passphrase") as HTMLInputElement | null;
+  const entered = field?.value || "";
+  if (entered) {
+    if (entered.length < 12) throw new Error("Use an encryption passphrase with at least 12 characters.");
+    if (confirmNew && !encryptionPassphrase) {
+      const confirmation = window.prompt("Confirm your separate PDF encryption passphrase.");
+      if (confirmation !== entered) throw new Error("The passphrases did not match.");
+    }
+    encryptionPassphrase = entered;
+  }
+  if (encryptionPassphrase) return encryptionPassphrase;
+  const prompted = window.prompt(confirmNew
+    ? "Create a separate PDF encryption passphrase. It is never sent to Cloudflare."
+    : "Enter your separate PDF encryption passphrase. It is never sent to Cloudflare.");
+  if (!prompted) throw new Error("Enter your PDF encryption passphrase to open this chat.");
+  if (prompted.length < 12) throw new Error("Use an encryption passphrase with at least 12 characters.");
+  if (confirmNew && window.prompt("Confirm your PDF encryption passphrase.") !== prompted) {
+    throw new Error("The passphrases did not match.");
+  }
+  encryptionPassphrase = prompted;
+  return encryptionPassphrase;
+}
+
+function makeRelevantExcerpts(query: string, chunks: Array<{ id: string; page: number; text: string }>): Source[] {
+  const terms = Array.from(new Set(query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || []));
+  const scored = chunks.map((chunk) => {
+    const text = chunk.text.toLowerCase();
+    const score = terms.reduce((sum, term) => sum + (text.includes(term) ? 1 : 0), 0);
+    return { chunkId: chunk.id, page: chunk.page, text: chunk.text, score };
+  }).filter((chunk) => chunk.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5);
+  return scored.length ? scored : chunks.slice(0, 5).map((chunk) => ({
+    chunkId: chunk.id,
+    page: chunk.page,
+    text: chunk.text,
+    score: 0,
+  }));
 }
 
 async function post(path: string, body: object): Promise<{ ok: boolean; data: any }> {
@@ -131,7 +188,10 @@ async function renderHome(status = "") {
       <div class="home-grid">
         <section class="upload-card home-upload">
           <h1>Upload a PDF</h1>
-          <p>The PDF stays local. Extracted passages and chat history are saved to your Cloudflare account.</p>
+          <p>New PDFs, extracted text, and saved chat are encrypted in this browser before storage. Older chats are encrypted when you first open each one; Cloudflare may retain prior unencrypted D1 history for up to 7 days on Free or 30 days on Paid. Choose a separate passphrase with at least 12 characters. If you forget it, encrypted content cannot be recovered.</p>
+          <label for="encryption-passphrase">PDF encryption passphrase</label>
+          <input id="encryption-passphrase" class="input" type="password" minlength="12" autocomplete="new-password" placeholder="Use a separate passphrase" />
+          <p class="hint">When you ask Llama a question, Cloudflare receives the question and relevant PDF excerpts to generate an answer.</p>
           <input id="pdf-input" class="file-input" type="file" accept="application/pdf" />
           <button id="upload-btn" class="btn btn-primary" type="button">Upload &amp; Chat</button>
           <div id="upload-status" class="status ${status.startsWith("Error") ? "error" : ""}">${escapeHtml(status)}</div>
@@ -170,7 +230,7 @@ async function loadChatList() {
     <article class="chat-list-item" data-chat-id="${escapeHtml(chat.id)}">
       <button class="chat-open" type="button" data-open-chat="${escapeHtml(chat.id)}">
         <strong>${escapeHtml(chat.title)}</strong>
-        <span>${chat.page_count} pages • ${escapeHtml(chat.updated_at.slice(0, 10))}</span>
+        <span>${chat.page_count} pages • ${escapeHtml(chat.updated_at.slice(0, 10))} • ${Number(chat.encryption_version) === 1 ? "Encrypted" : "Needs encryption"}</span>
       </button>
       <button class="chat-delete" type="button" data-delete-chat="${escapeHtml(chat.id)}" title="Delete chat">×</button>
     </article>
@@ -191,6 +251,10 @@ async function logout() {
   if (pdfUrl) URL.revokeObjectURL(pdfUrl);
   for (const cachedUrl of pdfUrlCache.values()) URL.revokeObjectURL(cachedUrl);
   pdfUrlCache.clear();
+  encryptionKeys.clear();
+  encryptionPassphrase = "";
+  currentChunks = [];
+  currentMessages = [];
   pdfUrl = "";
   localStorage.removeItem("private-pdf-account-token");
   localStorage.removeItem("private-pdf-account-name");
@@ -219,6 +283,10 @@ async function uploadPdf() {
   fileName = file.name;
 
   try {
+    const passphrase = await getEncryptionPassphrase(true);
+    const encryptionSalt = randomBytes(16);
+    const saltText = toBase64(encryptionSalt);
+    const encryptionKey = await derivePdfKey(passphrase, encryptionSalt);
     const pdfBytes = new Uint8Array(await file.arrayBuffer());
     const document = await getDocument({ data: pdfBytes, useSystemFonts: true }).promise;
     const pageCount = document.numPages;
@@ -240,30 +308,40 @@ async function uploadPdf() {
     await document.destroy();
     if (!chunks.length) throw new Error("No selectable text was found in this PDF.");
 
-    status.textContent = "Saving private chat...";
+    const encryptedPdf = await encryptRawBytes(encryptionKey, pdfBytes);
+    const encryptedChunks = await encryptJson(encryptionKey, chunks);
+    const encryptedMessages = await encryptJson(encryptionKey, []);
+
+    status.textContent = "Encrypting and saving private chat...";
     const result = await post("/account/chat-create", {
       token: accountToken,
       title: file.name,
       pageCount,
-      chunks,
+      encryptionVersion: 1,
+      encryptionSalt: saltText,
+      chunks: encryptedChunks,
+      encryptedMessages,
     });
     if (!result.ok) throw new Error(result.data.error || "Could not create chat.");
     chatId = result.data.chatId;
     const pdfUpload = await fetch(
-      `${uploadWorkerUrl.replace(/\/$/, "")}/account/chat-pdf-upload?chatId=${encodeURIComponent(chatId)}`,
+      `${uploadWorkerUrl.replace(/\/$/, "")}/account/chat-pdf-upload?chatId=${encodeURIComponent(chatId)}&iv=${encodeURIComponent(encryptedPdf.iv)}`,
       {
         method: "POST",
         headers: {
           Authorization: `Bearer ${accountToken}`,
-          "Content-Type": "application/pdf",
+          "Content-Type": "application/octet-stream",
         },
-        body: file,
+        body: encryptedPdf.data.buffer,
       }
     );
     if (!pdfUpload.ok) {
       const errorBody = await pdfUpload.json().catch(() => ({}));
       throw new Error(errorBody.error || "Could not store the PDF.");
     }
+    encryptionKeys.set(chatId, encryptionKey);
+    currentChunks = chunks;
+    currentMessages = [];
     renderWorkspace(result.data.title, []);
   } catch (error) {
     status.textContent = `Error: ${error instanceof Error ? error.message : "Upload failed."}`;
@@ -277,34 +355,101 @@ async function openChat(id: string) {
     await renderHome(`Error: ${result.data.error || "Could not open chat."}`);
     return;
   }
-  chatId = id;
-  fileName = result.data.chat.title;
-  const cachedPdfUrl = pdfUrlCache.get(id);
-  if (cachedPdfUrl) {
-    if (pdfUrl) URL.revokeObjectURL(pdfUrl);
-    pdfUrl = cachedPdfUrl;
-  } else if (result.data.chat.hasPdf) {
-    pdfUrl = "";
-    renderWorkspace(result.data.chat.title, result.data.messages as StoredMessage[], true);
-    const pdfResult = await fetch(`${uploadWorkerUrl.replace(/\/$/, "")}/account/chat-pdf`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: accountToken, chatId: id }),
-    });
-    if (pdfResult.ok) {
-      if (pdfUrl) URL.revokeObjectURL(pdfUrl);
-      pdfUrl = URL.createObjectURL(await pdfResult.blob());
-      pdfUrlCache.set(id, pdfUrl);
-      attachPdfToWorkspace();
+  try {
+    const chat = result.data.chat;
+    const passphrase = await getEncryptionPassphrase(Number(chat.encryptionVersion) !== 1);
+    let key: CryptoKey;
+    let chunks: Array<{ id: string; page: number; text: string }>;
+    let messages: StoredMessage[];
+    let pdfBytes: Uint8Array | null = null;
+
+    if (Number(chat.encryptionVersion) === 1) {
+      if (!isEncryptedPayload(chat.chunks) || !chat.encryptionSalt || !isEncryptedPayload(chat.encryptedMessages)) {
+        throw new Error("This encrypted chat is incomplete. Its content cannot be opened safely.");
+      }
+      key = encryptionKeys.get(id) || await derivePdfKey(passphrase, fromBase64(chat.encryptionSalt));
+      chunks = await decryptJson(key, chat.chunks);
+      messages = await decryptJson(key, chat.encryptedMessages);
+      if (chat.hasPdf) {
+        if (!chat.pdfEncryptionIv) throw new Error("This saved PDF is missing its encryption metadata.");
+        const pdfResult = await fetch(`${uploadWorkerUrl.replace(/\/$/, "")}/account/chat-pdf`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: accountToken, chatId: id }),
+        });
+        if (!pdfResult.ok) throw new Error("Could not load the encrypted PDF.");
+        const encryptedBytes = new Uint8Array(await pdfResult.arrayBuffer());
+        pdfBytes = await decryptRawBytes(key, chat.pdfEncryptionIv, encryptedBytes);
+      }
     } else {
-      pdfUrl = "";
-      attachPdfToWorkspace(false);
+      chunks = chat.chunks as Array<{ id: string; page: number; text: string }>;
+      messages = result.data.messages as StoredMessage[];
+      const salt = randomBytes(16);
+      key = await derivePdfKey(passphrase, salt);
+      if (chat.hasPdf) {
+        const pdfResult = await fetch(`${uploadWorkerUrl.replace(/\/$/, "")}/account/chat-pdf`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: accountToken, chatId: id }),
+        });
+        if (!pdfResult.ok) throw new Error("Could not load the existing PDF to encrypt it.");
+        pdfBytes = new Uint8Array(await pdfResult.arrayBuffer());
+      }
+
+      const encryptedChunks = await encryptJson(key, chunks);
+      const encryptedMessages = await encryptJson(key, messages);
+      let encryptedPdf: { iv: string; data: Uint8Array<ArrayBuffer> } | null = null;
+      if (pdfBytes) encryptedPdf = await encryptRawBytes(key, pdfBytes);
+      if (encryptedPdf) {
+        const upload = await fetch(
+          `${uploadWorkerUrl.replace(/\/$/, "")}/account/chat-pdf-upload?chatId=${encodeURIComponent(id)}&iv=${encodeURIComponent(encryptedPdf.iv)}`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accountToken}`,
+              "Content-Type": "application/octet-stream",
+            },
+            body: encryptedPdf.data.buffer,
+          }
+        );
+        if (!upload.ok) throw new Error("Could not replace the stored PDF with its encrypted copy.");
+      }
+      const migrated = await post("/account/chat-encrypt", {
+        token: accountToken,
+        chatId: id,
+        encryptionSalt: toBase64(salt),
+        chunks: encryptedChunks,
+        encryptedMessages,
+      });
+      if (!migrated.ok) {
+        if (pdfBytes && encryptedPdf) {
+          await fetch(`${uploadWorkerUrl.replace(/\/$/, "")}/account/chat-pdf-upload?chatId=${encodeURIComponent(id)}`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accountToken}`,
+              "Content-Type": "application/pdf",
+            },
+            body: pdfBytes.buffer as ArrayBuffer,
+          }).catch(() => undefined);
+        }
+        throw new Error(migrated.data.error || "Could not encrypt this older chat.");
+      }
+      chat.encryptionVersion = 1;
+      chat.encryptionSalt = toBase64(salt);
+      chat.pdfEncryptionIv = encryptedPdf?.iv || null;
     }
-  } else {
-    pdfUrl = "";
-  }
-  if (!result.data.chat.hasPdf || cachedPdfUrl) {
-    renderWorkspace(result.data.chat.title, result.data.messages as StoredMessage[]);
+
+    chatId = id;
+    fileName = chat.title;
+    currentChunks = chunks;
+    currentMessages = messages;
+    encryptionKeys.set(id, key);
+    if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+    pdfUrl = pdfBytes ? URL.createObjectURL(new Blob([pdfBytes.buffer as ArrayBuffer], { type: "application/pdf" })) : "";
+    if (pdfUrl) pdfUrlCache.set(id, pdfUrl);
+    renderWorkspace(chat.title, messages);
+  } catch (error) {
+    await renderHome(`Error: ${error instanceof Error ? error.message : "Could not open encrypted chat."}`);
   }
 }
 
@@ -499,22 +644,55 @@ async function askQuestion(event: SubmitEvent) {
   input.value = "";
   askButton.disabled = true;
   const messages = document.getElementById("messages") as HTMLElement;
-  messages.insertAdjacentHTML("beforeend", renderStoredMessage({
+  const userMessage: StoredMessage = {
     id: "",
     role: "user",
     content: question,
     citations: [],
-    timestamp: "",
-  }));
+    timestamp: new Date().toISOString(),
+  };
+  currentMessages.push(userMessage);
+  messages.insertAdjacentHTML("beforeend", renderStoredMessage(userMessage));
   const assistant = document.createElement("article");
   assistant.className = "message";
   assistant.innerHTML = `<div class="message-meta">Cloudflare model</div><div>Thinking...</div>`;
   messages.appendChild(assistant);
   messages.scrollTop = messages.scrollHeight;
-  const result = await post("/account/chat-send", { token: accountToken, chatId, question });
+  const excerpts = makeRelevantExcerpts(question, currentChunks);
+  const result = await post("/account/chat-send", {
+    token: accountToken,
+    chatId,
+    question,
+    excerpts,
+  });
   askButton.disabled = false;
   if (!result.ok) {
+    currentMessages.pop();
     assistant.innerHTML = `<div class="message-meta">Error</div><div class="error">${escapeHtml(result.data.error || "Chat failed.")}</div>`;
+    return;
+  }
+  const answerMessage: StoredMessage = {
+    id: crypto.randomUUID(),
+    role: "assistant",
+    content: result.data.answer,
+    citations: result.data.sources || [],
+    timestamp: new Date().toISOString(),
+  };
+  currentMessages.push(answerMessage);
+  const key = encryptionKeys.get(chatId);
+  if (!key) {
+    assistant.innerHTML = `<div class="message-meta">Error</div><div class="error">Encryption key was lost. Return to saved chats and unlock this PDF again.</div>`;
+    return;
+  }
+  const saved = await post("/account/chat-content-save", {
+    token: accountToken,
+    chatId,
+    encryptedMessages: await encryptJson(key, currentMessages),
+  });
+  if (!saved.ok) {
+    currentMessages.pop();
+    currentMessages.pop();
+    assistant.innerHTML = `<div class="message-meta">Error</div><div class="error">${escapeHtml(saved.data.error || "Could not save this encrypted chat.")}</div>`;
     return;
   }
   assistant.innerHTML = `

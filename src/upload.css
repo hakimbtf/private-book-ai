@@ -147,6 +147,10 @@ body {
   color: var(--text-muted);
 }
 
+.upload-card .hint {
+  font-size: 0.9rem;
+}
+
 .file-input {
   width: 100%;
   margin: 16px 0;

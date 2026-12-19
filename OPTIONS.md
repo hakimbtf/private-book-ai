@@ -42,6 +42,8 @@ Here is an honest comparison of the four realistic architectures that exist toda
 - **Pros:** Book never reaches the client device at all; works instantly on low-end phones without downloading WebGPU weights.
 - **Cons:** Uses Cloudflare's hosted inference API (free tier capped at 10,000 Neurons/day). Even though Cloudflare's terms state Workers AI does not train on prompts, it still sends book excerpts to a third-party hosted API.
 
+The `/upload.html` PDF chat uses a different path: it encrypts PDF contents, saved passages, and saved chat in the browser before storage. Questions and selected excerpts are sent to Cloudflare Workers AI for inference, so Cloudflare can process those inputs and generated responses.
+
 ---
 
 ## Option 4: Hugging Face Spaces (Free CPU Tier, Private Space) *(Not chosen as default)*

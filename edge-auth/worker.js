@@ -25,6 +25,14 @@ export default {
     const url = new URL(request.url);
     const model = env.AI_MODEL || "@cf/meta/llama-3.2-3b-instruct";
 
+    if (url.pathname === "/upload-session" || url.pathname === "/upload-chat") {
+      return jsonResponse(
+        { error: "This legacy PDF endpoint is retired. Use the encrypted PDF chat page." },
+        410,
+        corsHeaders
+      );
+    }
+
     if (request.method === "POST" && url.pathname === "/account/chat-pdf-upload") {
       if (!env.DB || !env.PDF_STORE) {
         return jsonResponse({ error: "PDF storage is not configured." }, 500, corsHeaders);
@@ -34,22 +42,24 @@ export default {
       const user = await getAuthUser(env.DB, token);
       if (!user) return jsonResponse({ error: "Please log in again." }, 401, corsHeaders);
       const chat = await env.DB.prepare(
-        "SELECT id FROM chats WHERE id = ? AND user_id = ?"
+        "SELECT id, encryption_version FROM chats WHERE id = ? AND user_id = ?"
       ).bind(chatId, user.id).first();
       if (!chat) return jsonResponse({ error: "Chat not found." }, 404, corsHeaders);
 
       const bytes = await request.arrayBuffer();
-      if (!bytes.byteLength || bytes.byteLength > 50 * 1024 * 1024) {
+      if (!bytes.byteLength || bytes.byteLength > 50 * 1024 * 1024 + 16) {
         return jsonResponse({ error: "PDF is missing or exceeds 50 MB." }, 400, corsHeaders);
       }
       const pdfKey = `users/${user.id}/chats/${chatId}/book.pdf`;
+      const encryptionIv = url.searchParams.get("iv");
+      const encrypted = Boolean(encryptionIv);
       await env.PDF_STORE.put(pdfKey, bytes, {
-        httpMetadata: { contentType: "application/pdf" },
+        httpMetadata: { contentType: encrypted ? "application/octet-stream" : "application/pdf" },
         customMetadata: { chatId, userId: user.id },
       });
       await env.DB.prepare(
-        "UPDATE chats SET pdf_key = ?, updated_at = ? WHERE id = ?"
-      ).bind(pdfKey, new Date().toISOString(), chatId).run();
+        "UPDATE chats SET pdf_key = ?, pdf_encryption_iv = ?, updated_at = ? WHERE id = ?"
+      ).bind(pdfKey, encrypted ? encryptionIv : null, new Date().toISOString(), chatId).run();
       return jsonResponse({ ok: true, pdfKey }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
     }
 
@@ -76,7 +86,7 @@ export default {
         status: 200,
         headers: {
           ...corsHeaders,
-          "Content-Type": "application/pdf",
+          "Content-Type": object.httpMetadata?.contentType || "application/pdf",
           "Cache-Control": "private, no-store",
           "Content-Disposition": "inline",
         },
@@ -360,7 +370,7 @@ export default {
 
       if (url.pathname === "/account/chats") {
         const result = await env.DB.prepare(
-          "SELECT id, title, page_count, created_at, updated_at FROM chats WHERE user_id = ? ORDER BY updated_at DESC"
+          "SELECT id, title, page_count, created_at, updated_at, encryption_version FROM chats WHERE user_id = ? ORDER BY updated_at DESC"
         ).bind(user.id).all();
         return jsonResponse({ chats: result.results || [] }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
       }
@@ -368,25 +378,85 @@ export default {
       if (url.pathname === "/account/chat-create") {
         const title = String(body?.title || "Uploaded PDF").slice(0, 200);
         const pageCount = Math.max(1, Math.min(2000, Number(body?.pageCount) || 1));
-        const chunks = sanitizeChunks(body?.chunks, pageCount);
-        if (!chunks.length) return jsonResponse({ error: "No readable PDF passages were found." }, 400, corsHeaders);
+        const encryptionVersion = Number(body?.encryptionVersion) === 1 ? 1 : 0;
+        const encryptionSalt = encryptionVersion === 1 ? String(body?.encryptionSalt || "") : null;
+        const chunks = encryptionVersion === 1
+          ? body?.chunks
+          : sanitizeChunks(body?.chunks, pageCount);
+        const encryptedMessages = encryptionVersion === 1 ? body?.encryptedMessages : null;
+        if (encryptionVersion === 1 &&
+          (!isValidEncryptedPayload(chunks) ||
+            !isValidEncryptedPayload(encryptedMessages) ||
+            !/^[A-Za-z0-9+/=_-]{16,128}$/.test(encryptionSalt))) {
+          return jsonResponse({ error: "Encrypted PDF payload is invalid." }, 400, corsHeaders);
+        }
+        if (encryptionVersion === 0 && !chunks.length) {
+          return jsonResponse({ error: "No readable PDF passages were found." }, 400, corsHeaders);
+        }
         const chatId = crypto.randomUUID();
         const now = new Date().toISOString();
         await env.DB.prepare(
-          "INSERT INTO chats (id, user_id, title, page_count, chunks_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-        ).bind(chatId, user.id, title, pageCount, JSON.stringify(chunks), now, now).run();
+          "INSERT INTO chats (id, user_id, title, page_count, chunks_json, created_at, updated_at, encryption_version, encryption_salt, encrypted_messages_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        ).bind(
+          chatId,
+          user.id,
+          title,
+          pageCount,
+          JSON.stringify(chunks),
+          now,
+          now,
+          encryptionVersion,
+          encryptionSalt,
+          encryptedMessages ? JSON.stringify(encryptedMessages) : null
+        ).run();
         return jsonResponse({ chatId, title, pageCount, chunkCount: chunks.length }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
+
+      if (url.pathname === "/account/chat-encrypt") {
+        const chatId = String(body?.chatId || "").trim();
+        const encryptionSalt = String(body?.encryptionSalt || "");
+        if (!isValidEncryptedPayload(body?.chunks) ||
+          !isValidEncryptedPayload(body?.encryptedMessages) ||
+          !/^[A-Za-z0-9+/=_-]{16,128}$/.test(encryptionSalt)) {
+          return jsonResponse({ error: "Encrypted PDF payload is invalid." }, 400, corsHeaders);
+        }
+        const chat = await env.DB.prepare(
+          "SELECT id FROM chats WHERE id = ? AND user_id = ?"
+        ).bind(chatId, user.id).first();
+        if (!chat) return jsonResponse({ error: "Chat not found." }, 404, corsHeaders);
+        await env.DB.batch([
+          env.DB.prepare(
+            "UPDATE chats SET chunks_json = ?, encryption_version = 1, encryption_salt = ?, encrypted_messages_json = ?, updated_at = ? WHERE id = ? AND user_id = ?"
+          ).bind(JSON.stringify(body.chunks), encryptionSalt, JSON.stringify(body.encryptedMessages), new Date().toISOString(), chatId, user.id),
+          env.DB.prepare("DELETE FROM messages WHERE chat_id = ?").bind(chatId),
+        ]);
+        return jsonResponse({ ok: true }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
+
+      if (url.pathname === "/account/chat-content-save") {
+        const chatId = String(body?.chatId || "").trim();
+        if (!isValidEncryptedPayload(body?.encryptedMessages)) {
+          return jsonResponse({ error: "Encrypted chat content is invalid." }, 400, corsHeaders);
+        }
+        const result = await env.DB.prepare(
+          "UPDATE chats SET encrypted_messages_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND encryption_version = 1"
+        ).bind(JSON.stringify(body.encryptedMessages), new Date().toISOString(), chatId, user.id).run();
+        if (!result.meta?.changes) return jsonResponse({ error: "Encrypted chat not found." }, 404, corsHeaders);
+        return jsonResponse({ ok: true }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
       }
 
       if (url.pathname === "/account/chat-load") {
         const chatId = String(body?.chatId || "").trim();
         const chat = await env.DB.prepare(
-          "SELECT id, title, page_count, chunks_json, pdf_key, created_at, updated_at FROM chats WHERE id = ? AND user_id = ?"
+          "SELECT id, title, page_count, chunks_json, pdf_key, created_at, updated_at, encryption_version, encryption_salt, pdf_encryption_iv, encrypted_messages_json FROM chats WHERE id = ? AND user_id = ?"
         ).bind(chatId, user.id).first();
         if (!chat) return jsonResponse({ error: "Chat not found." }, 404, corsHeaders);
-        const messageResult = await env.DB.prepare(
-          "SELECT id, role, content, citations_json, created_at FROM messages WHERE chat_id = ? ORDER BY created_at ASC"
-        ).bind(chatId).all();
+        const encrypted = Number(chat.encryption_version) === 1;
+        const messageResult = encrypted
+          ? { results: [] }
+          : await env.DB.prepare(
+              "SELECT id, role, content, citations_json, created_at FROM messages WHERE chat_id = ? ORDER BY created_at ASC"
+            ).bind(chatId).all();
         const messages = (messageResult.results || []).map((message) => ({
           id: message.id,
           role: message.role,
@@ -401,6 +471,12 @@ export default {
             pageCount: chat.page_count,
             chunks: JSON.parse(chat.chunks_json),
             hasPdf: Boolean(chat.pdf_key),
+            encryptionVersion: Number(chat.encryption_version) || 0,
+            encryptionSalt: chat.encryption_salt,
+            pdfEncryptionIv: chat.pdf_encryption_iv,
+            encryptedMessages: chat.encrypted_messages_json
+              ? JSON.parse(chat.encrypted_messages_json)
+              : null,
           },
           messages,
         }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
@@ -412,12 +488,14 @@ export default {
         const question = String(body?.question || "").trim().slice(0, 1000);
         if (!question) return jsonResponse({ error: "Question is required." }, 400, corsHeaders);
         const chat = await env.DB.prepare(
-          "SELECT id, title, chunks_json FROM chats WHERE id = ? AND user_id = ?"
+          "SELECT id, title, chunks_json, encryption_version FROM chats WHERE id = ? AND user_id = ?"
         ).bind(chatId, user.id).first();
         if (!chat) return jsonResponse({ error: "Chat not found." }, 404, corsHeaders);
 
-        const chunks = JSON.parse(chat.chunks_json);
-        const hits = searchUploadedChunks(question, chunks, 5);
+        const hits = Number(chat.encryption_version) === 1
+          ? sanitizeExcerpts(body?.excerpts)
+          : searchUploadedChunks(question, JSON.parse(chat.chunks_json), 5);
+        if (!hits.length) return jsonResponse({ error: "No relevant PDF passages were provided." }, 400, corsHeaders);
         const contextBlocks = hits
           .map((hit, index) => `[Source ${index + 1} | Page ${hit.page}]\n${String(hit.text).slice(0, 2000)}`)
           .join("\n\n---\n\n");
@@ -436,18 +514,20 @@ export default {
           ? aiResult
           : String(aiResult?.response || aiResult?.result?.response || "").trim();
         const cleanedAnswer = cleanAnswer(answer);
-        const now = new Date().toISOString();
-        const userMessageId = crypto.randomUUID();
-        const assistantMessageId = crypto.randomUUID();
-        await env.DB.batch([
-          env.DB.prepare(
-            "INSERT INTO messages (id, chat_id, role, content, citations_json, created_at) VALUES (?, ?, 'user', ?, '[]', ?)"
-          ).bind(userMessageId, chatId, question, now),
-          env.DB.prepare(
-            "INSERT INTO messages (id, chat_id, role, content, citations_json, created_at) VALUES (?, ?, 'assistant', ?, ?, ?)"
-          ).bind(assistantMessageId, chatId, cleanedAnswer || "The model returned an empty response.", JSON.stringify(hits), now),
-          env.DB.prepare("UPDATE chats SET updated_at = ? WHERE id = ?").bind(now, chatId),
-        ]);
+        if (Number(chat.encryption_version) !== 1) {
+          const now = new Date().toISOString();
+          const userMessageId = crypto.randomUUID();
+          const assistantMessageId = crypto.randomUUID();
+          await env.DB.batch([
+            env.DB.prepare(
+              "INSERT INTO messages (id, chat_id, role, content, citations_json, created_at) VALUES (?, ?, 'user', ?, '[]', ?)"
+            ).bind(userMessageId, chatId, question, now),
+            env.DB.prepare(
+              "INSERT INTO messages (id, chat_id, role, content, citations_json, created_at) VALUES (?, ?, 'assistant', ?, ?, ?)"
+            ).bind(assistantMessageId, chatId, cleanedAnswer || "The model returned an empty response.", JSON.stringify(hits), now),
+            env.DB.prepare("UPDATE chats SET updated_at = ? WHERE id = ?").bind(now, chatId),
+          ]);
+        }
         return jsonResponse({
           answer: cleanedAnswer || "The model returned an empty response.",
           sources: hits,
@@ -940,6 +1020,29 @@ function sanitizeChunks(chunks, pageCount) {
           text: String(chunk?.text || "").replace(/\0/g, "").slice(0, 4000),
         }))
         .filter((chunk) => chunk.text.trim())
+    : [];
+}
+
+function isValidEncryptedPayload(payload) {
+  return Boolean(
+    payload &&
+    payload.version === 1 &&
+    typeof payload.iv === "string" &&
+    /^[A-Za-z0-9+/=_-]{16,64}$/.test(payload.iv) &&
+    typeof payload.data === "string" &&
+    payload.data.length > 0 &&
+    payload.data.length <= 20_000_000
+  );
+}
+
+function sanitizeExcerpts(excerpts) {
+  return Array.isArray(excerpts)
+    ? excerpts.slice(0, 5).map((excerpt, index) => ({
+        chunkId: String(excerpt?.chunkId || `p${index + 1}`).slice(0, 80),
+        page: Math.max(1, Math.min(2000, Number(excerpt?.page) || 1)),
+        text: String(excerpt?.text || "").replace(/\0/g, "").slice(0, 2000),
+        score: Number(excerpt?.score) || 0,
+      })).filter((excerpt) => excerpt.text.trim())
     : [];
 }
 
