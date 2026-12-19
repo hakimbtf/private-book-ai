@@ -101,8 +101,8 @@ export default {
         return jsonResponse({ error: { message: "Invalid bearer token.", type: "auth_error" } }, 401, corsHeaders);
       }
       const models = [
-        "@cf/google/gemma-4-26b-a4b-it",
         "@cf/meta/llama-3.1-8b-instruct-fast",
+        "@cf/meta/llama-3.2-3b-instruct",
       ];
       return jsonResponse(
         {
@@ -140,8 +140,8 @@ export default {
       }
 
       const allowedModels = new Set([
-        "@cf/google/gemma-4-26b-a4b-it",
         "@cf/meta/llama-3.1-8b-instruct-fast",
+        "@cf/meta/llama-3.2-3b-instruct",
       ]);
       const requestedModel = String(body?.model || model).trim();
       const activeModel = allowedModels.has(requestedModel) ? requestedModel : model;
